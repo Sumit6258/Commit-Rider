@@ -20,6 +20,27 @@ inputs:
     description: "Where the daily counts come from: 'github' (default) or 'demo' (offline synthetic data, for trying the action)."
     required: false
     default: "github"
+  activity-mode:
+    description: >-
+      What makes the hills: 'contributions' (default) uses GitHub's contribution graph (commits, issues, pull
+      requests, reviews and other eligible contributions); 'commits' counts daily commits only. Only applies
+      to source 'github'.
+    required: false
+    default: "contributions"
+  max-repositories:
+    description: >-
+      Commits mode: how many repositories to request per query (1 to 100, default 100). If a period involves
+      more, the period is split automatically; if even one day cannot be retrieved completely the run fails
+      instead of drawing incomplete data.
+    required: false
+    default: "100"
+  allow-unverified:
+    description: >-
+      By default the run fails if the daily counts do not match GitHub's own totals (other than private
+      activity that GitHub reports only as an aggregate). Set 'true' to proceed anyway; the result is then
+      marked 'unverified' in the outputs and the step summary.
+    required: false
+    default: "false"
   days:
     description: "How many of the most recent days to ride (7 to 1100)."
     required: false
@@ -162,8 +183,47 @@ outputs:
     description: "Path of the PNG preview (empty if disabled)."
     value: ${{ steps.generate.outputs.preview-path }}
   total-contributions:
-    description: "Total contributions in the ridden date range."
+    description: "Contribution-graph total for the period (empty if unknown). In commits mode this is GitHub's calendar total, shown for context."
     value: ${{ steps.generate.outputs.total-contributions }}
+  total-commits:
+    description: "Commit total for the period (empty if unknown). In contributions mode this is GitHub's own commit total, shown for context."
+    value: ${{ steps.generate.outputs.total-commits }}
+  total-activity:
+    description: "The total the terrain was built from: contributions or commits, according to activity-mode."
+    value: ${{ steps.generate.outputs.total-activity }}
+  activity-mode:
+    description: "The activity mode used: 'contributions' or 'commits'."
+    value: ${{ steps.generate.outputs.activity-mode }}
+  username:
+    description: "The GitHub username that was ridden."
+    value: ${{ steps.generate.outputs.username }}
+  data-source:
+    description: "The data source: 'github', 'demo' or 'json'."
+    value: ${{ steps.generate.outputs.data-source }}
+  start-date:
+    description: "First day ridden (YYYY-MM-DD, UTC)."
+    value: ${{ steps.generate.outputs.start-date }}
+  end-date:
+    description: "Last day ridden (YYYY-MM-DD, UTC)."
+    value: ${{ steps.generate.outputs.end-date }}
+  date-range:
+    description: "The ridden range, as 'START to END'."
+    value: ${{ steps.generate.outputs.date-range }}
+  active-days:
+    description: "Number of days with activity."
+    value: ${{ steps.generate.outputs.active-days }}
+  highest-day:
+    description: "The day with the most activity (empty if there was none)."
+    value: ${{ steps.generate.outputs.highest-day }}
+  highest-day-count:
+    description: "Activity count on that day."
+    value: ${{ steps.generate.outputs.highest-day-count }}
+  verification:
+    description: "'verified', 'partial' (private activity reported only as an aggregate), 'unverified' or 'not-applicable'."
+    value: ${{ steps.generate.outputs.verification }}
+  unattributed-commits:
+    description: "Commits mode: commits GitHub counts but reports only as an aggregate (private or restricted); not drawn."
+    value: ${{ steps.generate.outputs.unattributed-commits }}
   frames:
     description: "Number of frames in the GIF."
     value: ${{ steps.generate.outputs.frames }}
@@ -201,6 +261,9 @@ runs:
         INPUT_USERNAME: ${{ inputs.username }}
         INPUT_TOKEN: ${{ inputs.token }}
         INPUT_SOURCE: ${{ inputs.source }}
+        INPUT_ACTIVITY_MODE: ${{ inputs.activity-mode }}
+        INPUT_MAX_REPOSITORIES: ${{ inputs.max-repositories }}
+        INPUT_ALLOW_UNVERIFIED: ${{ inputs.allow-unverified }}
         INPUT_DAYS: ${{ inputs.days }}
         INPUT_INCLUDE_PRIVATE: ${{ inputs.include-private }}
         INPUT_OUTPUT: ${{ inputs.output }}

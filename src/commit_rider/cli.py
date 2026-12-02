@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from commit_rider import __version__
+from commit_rider.config import defaults as d
 from commit_rider.config.settings import Settings, option_schema
 from commit_rider.errors import CommitRiderError, ConfigError
 from commit_rider.logging_utils import configure, redact, register_secret
@@ -70,6 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
     src.add_argument("--days", type=int, help="number of most recent days to ride (default 365; for JSON, the last N days)")
     src.add_argument("--from", dest="start", type=_date, metavar="DATE", help="first day, YYYY-MM-DD (overrides --days)")
     src.add_argument("--to", dest="end", type=_date, metavar="DATE", help="last day, YYYY-MM-DD (default: today UTC)")
+    src.add_argument("--activity-mode", metavar="MODE", help="what makes the hills (only for --source github): 'contributions' = GitHub's contribution graph (commits, issues, pull requests, reviews...; the default) or 'commits' = daily commit counts only")
+    src.add_argument("--max-repositories", type=int, metavar="N", help="commits mode: repositories requested per window, 1-100 (default 100); windows shrink automatically if more are needed")
+    src.add_argument("--allow-unverified", action="store_true", help="proceed even if GitHub's data fails verification against GitHub's own totals; the result is then clearly marked unverified")
     src.add_argument("--include-private", action="store_true", help="also report GitHub's aggregate count of private contributions (needs a token with read:user)")
     src.add_argument("--token-env", metavar="NAME", help="read the token from this environment variable")
 
@@ -124,8 +128,20 @@ def _load_config(path: Path | None) -> dict:
     return data
 
 
-def _settings(args: argparse.Namespace, theme_name: str | None) -> Settings:
-    mapping = _load_config(args.config)
+_DATA_KEYS = {"activity_mode", "max_repositories", "allow_unverified"}
+
+
+def _split_config(config: dict) -> tuple[dict, dict]:
+    """A config file may also carry the data options (activity-mode...); the rest are Settings."""
+    settings, data = {}, {}
+    for key, value in config.items():
+        normalised = str(key).replace("-", "_")
+        (data if normalised in _DATA_KEYS else settings)[normalised if normalised in _DATA_KEYS else key] = value
+    return settings, data
+
+
+def _settings(args: argparse.Namespace, theme_name: str | None, config: dict) -> Settings:
+    mapping = dict(config)
     for name in _VALUE_OPTIONS + _BOOL_OPTIONS:
         value = getattr(args, name, None)
         if value is not None:
@@ -135,7 +151,7 @@ def _settings(args: argparse.Namespace, theme_name: str | None) -> Settings:
     return Settings.from_mapping(mapping)
 
 
-def _request(args: argparse.Namespace) -> DataRequest:
+def _request(args: argparse.Namespace, data_config: dict) -> DataRequest:
     source = args.source
     if source is None:
         source = "json" if args.input_json else "github" if args.username else None
@@ -149,6 +165,9 @@ def _request(args: argparse.Namespace) -> DataRequest:
     return DataRequest(
         source=source, username=args.username, token=token, input_json=args.input_json,
         days=args.days, start=args.start, end=args.end, include_private=args.include_private,
+        activity_mode=args.activity_mode if args.activity_mode is not None else data_config.get("activity_mode", d.DEFAULT_ACTIVITY_MODE),
+        max_repositories=args.max_repositories if args.max_repositories is not None else data_config.get("max_repositories", d.DEFAULT_MAX_REPOSITORIES),
+        allow_unverified=args.allow_unverified or bool(data_config.get("allow_unverified", False)),
     )
 
 
@@ -156,14 +175,38 @@ def _report(result: GenerationResult, request: DataRequest, quiet: bool) -> None
     if quiet:
         return
     series, rep, stats = result.series, result.report, result.stats
-    who = f"GitHub user {series.username}" if request.source == "github" else (
-        "synthetic demo data (not real contributions)" if request.source == "demo" else f"JSON file {request.input_json}")
-    s = result.summary
+    commits = series.activity == "commits"
+    noun = "commits" if commits else "contributions"
     print("Commit Rider")
-    print(f"  data    : {who}")
-    print(f"            {stats.start} to {stats.end}  ({stats.days} days, {stats.total:,} contributions)")
-    if stats.restricted:
+    if request.source == "github":
+        print(f"  data    : GitHub user {series.username}, from the GitHub GraphQL API")
+        print("  activity: " + ("commits (daily commit counts only)" if commits else
+                                "contributions (GitHub's contribution graph: commits, issues, pull requests, reviews...)"))
+    else:
+        who = ("synthetic demo data (not real contributions)" if request.source == "demo"
+               else f"JSON file {request.input_json}")
+        print(f"  data    : {who}")
+    print(f"            {stats.start} to {stats.end}  ({stats.days} days, {stats.total:,} {noun})")
+    if request.source == "github":
+        parts = []
+        if series.contributions_total is not None:
+            parts.append(f"{series.contributions_total:,} contributions")
+        if series.commits_total is not None:
+            parts.append(f"{series.commits_total:,} commits")
+        if parts:
+            print("  GitHub's own totals for the period: " + ", ".join(parts))
+        label = {"verified": "daily counts add up to GitHub's total",
+                 "partial": "daily counts add up to GitHub's total except private activity reported only as an aggregate",
+                 "unverified": "NOT verified against GitHub's totals (--allow-unverified)"}.get(series.verification)
+        if label:
+            print(f"  verified: {series.verification}: {label}")
+    if series.unattributed:
+        print(f"  private : {series.unattributed:,} commit(s) reported by GitHub only as an aggregate; not drawn")
+    elif stats.restricted:
         print(f"            +{stats.restricted:,} private contributions (aggregate; not drawn)")
+    for note in series.notes:
+        print(f"  note    : {note}")
+    s = result.summary
     print(f"  ride    : {s['jumps']} jumps, {s['flips']} flips, {s['wheelies']} wheelies")
     print(f"  output  : {rep.path}  ({rep.size_mb:.2f} MiB, {rep.frames} frames, {rep.width}x{rep.height}, "
           f"{rep.duration_ms / 1000:.1f} s, loops forever)")
@@ -184,8 +227,9 @@ def _run(args: argparse.Namespace) -> int:
         print(json.dumps(option_schema(), indent=2))
         return 0
     theme_name = load_theme_file(args.theme_file).name if args.theme_file else None
-    settings = _settings(args, theme_name)
-    request = _request(args)
+    settings_config, data_config = _split_config(_load_config(args.config))
+    settings = _settings(args, theme_name, settings_config)
+    request = _request(args, data_config)
     if request.source == "demo" and not args.quiet:
         print("Using synthetic demo data (not real contributions).", file=sys.stderr)
 

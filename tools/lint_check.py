@@ -1,8 +1,9 @@
 """A small, dependency-free stand-in for the most common ruff findings.
 
 It does NOT replace ``ruff check .`` (use that when you can). It reports, for the package, the tests and
-tools: syntax errors, unused imports (F401), unused local variables (F841), trailing whitespace (W291/W293),
-tabs (W191), comparisons to None/True/False with ``==`` (E711/E712), bare ``except:`` (E722) and syntax
+tools: syntax errors, unused imports (F401), unused local variables (F841), f-strings without placeholders
+(F541), imports not at the top (E402), comparisons to None/True/False with ``==`` (E711/E712), lambda
+assignments (E731), ambiguous names (E741), bare ``except:`` (E722), trailing whitespace and tabs, and syntax
 that needs Python 3.12 (nested same-type quotes or backslashes inside f-string replacement fields), because
 the project supports Python 3.11.
 
@@ -96,9 +97,30 @@ def check_text(source):
     return problems
 
 
-def check_ast_style(tree):
+def check_ast_style(tree, source):
     problems = []
+    lines = source.splitlines()
+    imports_allowed = True
+    for node in tree.body:  # E402: module-level imports must come before other statements
+        is_doc = isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None), ast.Constant)
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if not imports_allowed and "noqa" not in lines[node.lineno - 1]:
+                problems.append((node.lineno, "E402 module level import not at top of file"))
+        elif not is_doc and not isinstance(node, (ast.If, ast.Try)):
+            imports_allowed = False
+    format_specs = {id(n.format_spec) for n in ast.walk(tree) if isinstance(n, ast.FormattedValue) and n.format_spec is not None}
     for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr) and id(node) not in format_specs and not any(isinstance(v, ast.FormattedValue) for v in node.values):
+            problems.append((node.lineno, "F541 f-string without any placeholders"))
+        if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Lambda) and all(isinstance(t, ast.Name) for t in node.targets)
+                and "noqa" not in lines[node.lineno - 1]):
+            problems.append((node.lineno, "E731 do not assign a lambda expression, use a def"))
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in ("l", "O", "I"):
+            problems.append((node.lineno, f"E741 ambiguous variable name '{node.id}'"))
+        if isinstance(node, ast.Compare):
+            for op, right in zip(node.ops, node.comparators):
+                if isinstance(op, (ast.Eq, ast.NotEq)) and isinstance(right, ast.Constant) and isinstance(right.value, bool):
+                    problems.append((node.lineno, "E712 comparison to True/False"))
         if isinstance(node, ast.ExceptHandler) and node.type is None:
             problems.append((node.lineno, "E722 bare except"))
         if isinstance(node, ast.Compare):
@@ -138,7 +160,7 @@ def main() -> int:
             total += 1
             continue
         found = check_imports(tree, source, path) + check_unused_locals(tree, source) + check_text(source)
-        found += check_ast_style(tree)
+        found += check_ast_style(tree, source)
         found += check_py312_fstrings(source)
         for line, message in sorted(found):
             print(f"{path.relative_to(ROOT)}:{line}: {message}")

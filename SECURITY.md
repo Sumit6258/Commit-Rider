@@ -20,10 +20,12 @@ Only the latest `1.x` release (the `v1` tag) receives fixes.
   request. It is never logged, never written to the GIF/PNG, never included in an exception message, and
   the Action registers it with `::add-mask::`. A redacting log filter additionally replaces anything that
   looks like a GitHub token (`ghp_…`, `github_pat_…`) before a record is emitted.
-- **Data requested** is aggregate-only: daily contribution counts, the calendar total and GitHub's
-  aggregate count of contributions that are not visible per day. The query never asks for repository
-  names, commit messages or any other repository detail, so none can leak into an animation. The
-  private-contribution count is shown only as a number and never spread across days.
+- **Data requested** is aggregate-only. Contributions mode: daily contribution counts, the calendar total, the
+  commit total and GitHub's aggregate count of contributions not visible per day. Commits mode: per repository
+  *only* `occurredAt`, `commitCount` and `isRestricted` of each daily record plus `totalCount`/`pageInfo`, and the
+  account-level totals. The queries never ask for repository names, URLs, privacy flags, commit messages or any other
+  repository detail (a test asserts this), so none can leak into an animation, a log or a report. Private commits that
+  GitHub reports only as an aggregate are shown as a number and never spread across days.
 - **Action inputs** are passed to the program as environment variables, never spliced into shell text,
   so an input value cannot inject shell commands.
 - **Network:** HTTPS only (the client refuses other schemes), bounded timeouts, bounded retries.

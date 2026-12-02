@@ -22,6 +22,15 @@ with it enabled). Tokens are redacted from all output.
 | Scheduled workflow does not run | Not on the default branch; or disabled after ~60 days of repository inactivity | Run it manually once and re-enable it in the Actions tab |
 | Action fails on a Windows runner | The Action's script targets `bash` with a POSIX virtual-environment layout | Use `ubuntu-latest` (or macOS) |
 | `Pillow` fails to install | Very new/old Python without a wheel | Keep the default `python-version: "3.12"` |
+| `activity-mode must be one of contributions, commits` | A typo or unsupported value (matching is case-insensitive) | Use `contributions` or `commits` |
+| `activity-mode 'commits' needs source 'github'` | Commit-only data exists only for GitHub; demo and JSON counts are used exactly as given | Use `source: github` (or drop `activity-mode`) |
+| `The data from GitHub failed verification, so no animation was made: ...` | The daily counts do not add up to GitHub's own totals (or the login, dates or records are inconsistent). The message contains the numbers | Re-run (totals can change while data is fetched). If it persists, run locally with `-vv` and open an issue with the message (never a token). To proceed anyway, clearly labelled, set `allow-unverified: true` (`--allow-unverified`) |
+| `... cannot be retrieved completely ... It was not drawn rather than drawn incompletely` | A single day involves more repositories or records than one response can hold | Open an issue; Commit Rider refuses to draw incomplete data |
+| `More than 200 requests would be needed ...` | An extremely fragmented history for the chosen range | Use a shorter range (`days`) |
+| Commit-mode terrain has fewer commits than I expected | GitHub does not count every commit: private commits may be an aggregate only (see the `unattributed-commits` output), commits with an email not linked to your account, or commits to a non-default branch are not attributed to you | Check `verification` and `unattributed-commits` in the run summary; use a `read:user` token for private data; see [installation.md](installation.md#tokens-and-permissions) |
+| `verification: partial` | GitHub counted commits (typically private) that it reports only as an aggregate. They are not drawn and never guessed | Expected with private activity; nothing to fix |
+| Total commits differ from total contributions | By design: contributions include issues, pull requests, reviews and more | Choose the `activity-mode` you want |
+| A v1.0.0 workflow now stops with a verification error | v1.1.0 verifies the calendar against GitHub's total and rejects mismatches (v1.0.0 only warned) | Read the numbers in the message; `allow-unverified: true` restores the old tolerance, labelled `unverified` |
 | Overlay text is a plain font | DejaVu Sans is not installed (it is on GitHub's Ubuntu runners) | Install `fonts-dejavu-core`; the built-in fallback font works but is plainer |
 
 Still stuck? Open an issue with the *Bug report* template and include your settings (never a token) and the

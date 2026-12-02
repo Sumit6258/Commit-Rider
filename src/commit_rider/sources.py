@@ -11,7 +11,7 @@ from commit_rider.config import defaults as d
 from commit_rider.data.demo import DEMO_END, generate_demo_series
 from commit_rider.data.models import ContributionSeries
 from commit_rider.data.normalization import normalize_series
-from commit_rider.data.validation import parse_contribution_json, validate_username
+from commit_rider.data.validation import parse_activity_mode, parse_contribution_json, validate_username
 from commit_rider.errors import ConfigError, DataError
 from commit_rider.github.client import GitHubClient
 
@@ -21,6 +21,14 @@ TOKEN_ENV_VARS = ("COMMIT_RIDER_TOKEN", "GITHUB_TOKEN", "GH_TOKEN")
 
 @dataclass(frozen=True)
 class DataRequest:
+    """What data to ride.
+
+    ``source`` picks the data *provider* (github, demo, json). ``activity_mode`` picks *what
+    GitHub activity is measured* when the provider is github: ``contributions`` (GitHub's
+    contribution graph: commits, issues, pull requests, reviews...) or ``commits`` (daily commit
+    counts only). They are independent settings.
+    """
+
     source: str = "github"
     username: str | None = None
     token: str | None = None
@@ -29,6 +37,19 @@ class DataRequest:
     start: dt.date | None = None
     end: dt.date | None = None
     include_private: bool = False
+    activity_mode: str = d.DEFAULT_ACTIVITY_MODE
+    max_repositories: int = d.DEFAULT_MAX_REPOSITORIES
+    allow_unverified: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "activity_mode", parse_activity_mode(self.activity_mode))
+        if isinstance(self.max_repositories, bool) or not isinstance(self.max_repositories, int) or not (
+            d.MIN_REPOSITORIES <= self.max_repositories <= d.MAX_REPOSITORIES
+        ):
+            raise ConfigError(
+                f"max-repositories must be a whole number from {d.MIN_REPOSITORIES} to {d.MAX_REPOSITORIES}, "
+                f"got {self.max_repositories!r}"
+            )
 
 
 def resolve_token(env: Mapping[str, str], names: tuple[str, ...] = TOKEN_ENV_VARS) -> str | None:
@@ -66,6 +87,11 @@ def load_series(
     if request.source not in SOURCES:
         raise ConfigError(f"source must be one of {', '.join(SOURCES)}")
     today = today or today_utc()
+    if request.source != "github" and request.activity_mode != d.DEFAULT_ACTIVITY_MODE:
+        raise ConfigError(
+            f"activity-mode '{request.activity_mode}' needs source 'github': demo and JSON counts are used exactly "
+            "as given and have no commit/contribution distinction"
+        )
 
     if request.source == "demo":
         start, end = resolve_range(request, today, default_end=DEMO_END)
@@ -94,5 +120,13 @@ def load_series(
     username = validate_username(request.username)
     start, end = resolve_range(request, today)
     if client is None:
+        # Strict unless the user explicitly allowed unverified totals. Set after construction (not as a
+        # constructor argument) so that injected or patched client classes keep working. There is no
+        # demo fallback anywhere on this path: a failure is an error, never synthetic data.
         client = GitHubClient(request.token)
+        client.strict = not request.allow_unverified
+    if request.activity_mode == "commits":
+        return client.fetch_commits(
+            username, start, end, include_private=request.include_private, max_repositories=request.max_repositories
+        )
     return client.fetch_contributions(username, start, end, include_private=request.include_private)

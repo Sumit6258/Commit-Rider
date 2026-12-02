@@ -1,0 +1,23 @@
+# The default mode: the ride follows your whole GitHub contribution graph (commits, issues,
+# pull requests, reviews and the other contributions GitHub counts). No token to create for public data.
+name: Generate Commit Rider (contribution graph)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "15 0 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: Sumit6258/commit-rider@v1
+        with:
+          username: ${{ github.repository_owner }}
+          activity-mode: contributions
+          publish-branch: output

@@ -24,6 +24,19 @@ def validate_username(value: str) -> str:
     return value.strip()
 
 
+def parse_activity_mode(value: Any) -> str:
+    """Normalise ``activity-mode`` (case-insensitive). Never falls back to another mode."""
+    from commit_rider.config.defaults import ACTIVITY_MODES
+
+    text = str(value).strip().lower() if value is not None else ""
+    if text not in ACTIVITY_MODES:
+        raise ConfigError(
+            f"activity-mode must be one of {', '.join(ACTIVITY_MODES)} (got {value!r}). "
+            "'contributions' follows GitHub's contribution graph; 'commits' counts commits only."
+        )
+    return text
+
+
 def parse_date(value: Any) -> dt.date:
     """Parse ``YYYY-MM-DD`` (an ISO timestamp is accepted; only its date part is used)."""
     if isinstance(value, dt.datetime):

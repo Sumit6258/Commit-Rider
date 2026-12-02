@@ -70,10 +70,12 @@ class ActionMetadataTests(unittest.TestCase):
         self.assertEqual(Settings.from_mapping(defaults), Settings())
 
     def test_outputs_match_what_the_program_writes(self):
-        self.assertEqual(
-            set(ACTION["outputs"]),
-            {"path", "preview-path", "total-contributions", "frames", "size-bytes", "published"},
-        )
+        original = {"path", "preview-path", "total-contributions", "frames", "size-bytes", "published"}
+        added = {"total-commits", "total-activity", "activity-mode", "username", "data-source", "start-date",
+                 "end-date", "date-range", "active-days", "highest-day", "highest-day-count", "verification",
+                 "unattributed-commits"}
+        self.assertTrue(original <= set(ACTION["outputs"]), "outputs of v1.0.0 must remain (backward compatibility)")
+        self.assertEqual(set(ACTION["outputs"]), original | added)
         for name, spec in ACTION["outputs"].items():
             self.assertEqual(spec["value"], "${{ steps.generate.outputs." + name + " }}")
         source = (ROOT / "src" / "commit_rider" / "action.py").read_text()

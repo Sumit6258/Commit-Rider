@@ -19,12 +19,29 @@ Python 3.11 or newer. The only runtime dependency is Pillow; `pytest`, `pytest-c
 ```bash
 python -m pytest                                    # all tests (about a minute and a half)
 python -m pytest tests/unit                         # fast logic tests only
-ruff check .                                        # lint (pyproject.toml: E, F, W; line length is advisory)
+ruff check .                                        # lint (ruff's default rules; line length is not enforced)
 python tools/lint_check.py                          # dependency-free fallback for unused imports and similar
 python tools/linecov.py                             # dependency-free line coverage (Python 3.12+)
 ```
 
 The tests are plain `unittest.TestCase` classes, so `python -m unittest discover -s tests -t .` also works.
+
+## Testing against GitHub
+
+Normal tests never touch the network or need credentials: `tests/fake_github.py` models GitHub's GraphQL answers
+(daily commits per repository, other contributions, private repositories, page and repository limits, timezone
+offsets, padded calendars and corrupted totals) and plugs into `GitHubClient` as its transport. Use it for any
+change to data retrieval.
+
+To verify against the real API (opt-in, needs a token in the environment, never on the command line):
+
+```bash
+export GITHUB_TOKEN=...
+python tools/live_check.py --username YOUR_NAME          # both activity modes, all checks, both GIFs, a JSON report
+COMMIT_RIDER_LIVE=1 python -m pytest tests/live -v       # the same check as a test (skipped unless enabled)
+```
+
+or run **Actions → Live data check → Run workflow**, which uses the run's built-in token and uploads the GIFs.
 
 ## Making visual changes
 

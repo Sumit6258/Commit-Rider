@@ -3,6 +3,24 @@
 This page is for the maintainer. It lists what to verify against the real GitHub before the first release,
 and the exact commands to publish.
 
+## Releasing 1.1.0 (commit-only mode)
+
+1.1.0 is backward compatible (`activity-mode` defaults to `contributions`), so the moving `v1` tag should follow it.
+**Before tagging, run the live check in a real GitHub Actions run**, because the author's environment had no network:
+
+1. Actions → **Live data check** → *Run workflow* (leave the username empty to use the repository owner). It needs no secret:
+   it uses the run's built-in `GITHUB_TOKEN`. Optionally add a classic `read:user` token as the secret `COMMIT_RIDER_TOKEN`
+   to include private aggregates.
+2. Open the run: every check should be `pass` (the step summary lists each with its numbers) and the artifact
+   `commit-rider-live-check` contains `commit-rider-real-contributions.gif`, `commit-rider-real-commits.gif`, their PNGs and
+   `live-check-report.json`. Look at both GIFs.
+3. If a check fails, the message shows the numbers; nothing is drawn from data that fails verification. Typical first-run
+   surprises to look for: the calendar total covering days outside the range, `isRestricted` nodes for private
+   repositories, `maxRepositories` above 100 being rejected. `--allow-unverified` is the escape hatch, but the failure is
+   exactly the information that should be reported back.
+4. Locally: `GITHUB_TOKEN=... python tools/live_check.py --username Sumit6258`.
+5. Then set the date in `CHANGELOG.md`, tag `v1.1.0` (the release workflow tests, builds, creates the release and moves `v1`).
+
 ## What was not verified before the first release
 
 The code was developed and tested in an offline sandbox. Verify these on a real machine/runner and fix anything

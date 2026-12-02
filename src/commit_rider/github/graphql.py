@@ -1,8 +1,10 @@
-"""The GraphQL query and date-window helpers.
+"""The GraphQL queries and date-window helpers.
 
-Only aggregate contribution data is requested: per-day counts, the calendar total and the
-aggregate count of contributions the viewer may not see per day. No repository names,
-commit messages or other details are ever queried.
+Only aggregate data is requested. For the contribution calendar: per-day counts, the calendar
+total, the aggregate count of contributions the viewer cannot see per day, and the official
+commit total. For commit-only mode: the same totals plus, per repository, the *daily commit
+counts* (``occurredAt`` and ``commitCount``). Repository names, URLs, commit messages and any other
+repository detail are never requested, so none can leak into an animation or a log.
 """
 
 from __future__ import annotations
@@ -12,6 +14,10 @@ import datetime as dt
 GRAPHQL_ENDPOINT = "https://api.github.com/graphql"
 # contributionsCollection spans at most one year per request; longer ranges are chunked.
 MAX_WINDOW_DAYS = 365
+# Commit mode: each repository's nested connection holds one node per day, so a window of at most
+# this many days always fits in one page of COMMIT_NODES_PER_PAGE nodes per repository.
+COMMIT_WINDOW_DAYS = 90
+COMMIT_NODES_PER_PAGE = 100
 
 CONTRIBUTIONS_QUERY = """
 query CommitRiderContributions($login: String!, $from: DateTime!, $to: DateTime!) {
@@ -20,6 +26,7 @@ query CommitRiderContributions($login: String!, $from: DateTime!, $to: DateTime!
     contributionsCollection(from: $from, to: $to) {
       restrictedContributionsCount
       hasAnyRestrictedContributions
+      totalCommitContributions
       contributionCalendar {
         totalContributions
         weeks {
@@ -32,6 +39,37 @@ query CommitRiderContributions($login: String!, $from: DateTime!, $to: DateTime!
     }
   }
 }
+""".strip()
+
+COMMITS_QUERY = f"""
+query CommitRiderCommits($login: String!, $from: DateTime!, $to: DateTime!, $maxRepositories: Int!) {{
+  user(login: $login) {{
+    login
+    contributionsCollection(from: $from, to: $to) {{
+      totalCommitContributions
+      totalRepositoriesWithContributedCommits
+      restrictedContributionsCount
+      hasAnyRestrictedContributions
+      contributionCalendar {{
+        totalContributions
+      }}
+      commitContributionsByRepository(maxRepositories: $maxRepositories) {{
+        contributions(first: {COMMIT_NODES_PER_PAGE}) {{
+          totalCount
+          pageInfo {{
+            hasNextPage
+            endCursor
+          }}
+          nodes {{
+            occurredAt
+            commitCount
+            isRestricted
+          }}
+        }}
+      }}
+    }}
+  }}
+}}
 """.strip()
 
 
@@ -55,3 +93,9 @@ def build_variables(login: str, start: dt.date, end: dt.date) -> dict[str, str]:
         "from": f"{start.isoformat()}T00:00:00Z",
         "to": f"{end.isoformat()}T23:59:59Z",
     }
+
+
+def build_commit_variables(
+    login: str, start: dt.date, end: dt.date, max_repositories: int
+) -> dict[str, str | int]:
+    return {**build_variables(login, start, end), "maxRepositories": max_repositories}

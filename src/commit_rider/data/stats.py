@@ -21,6 +21,8 @@ class ContributionStats:
     start: dt.date
     end: dt.date
     restricted: int | None
+    activity: str = "contributions"
+    unattributed: int = 0
 
 
 def compute_stats(series: ContributionSeries) -> ContributionStats:
@@ -55,4 +57,6 @@ def compute_stats(series: ContributionSeries) -> ContributionStats:
         start=series.start,
         end=series.end,
         restricted=series.restricted,
+        activity=series.activity,
+        unattributed=series.unattributed,
     )

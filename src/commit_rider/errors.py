@@ -61,6 +61,14 @@ class APIResponseError(GitHubError):
     """GitHub answered, but not with something we can use."""
 
 
+class IncompleteDataError(GitHubError):
+    """GitHub's data could not be retrieved completely (truncated, too many repositories...)."""
+
+
+class InconsistentDataError(GitHubError):
+    """The data GitHub returned does not add up (totals disagree, wrong user, dates out of range)."""
+
+
 class RenderError(CommitRiderError):
     """Rendering failed."""
 

@@ -59,6 +59,9 @@ track covered in the same time. The lap always lasts exactly `duration` seconds 
 
 | Setting | CLI flag | Action input | Default | Meaning |
 |---|---|---|---|---|
+| activity mode | `--activity-mode` | `activity-mode` | `contributions` | `contributions` (GitHub's contribution graph: commits, issues, pull requests, reviews...) or `commits` (daily commit counts only). Case-insensitive; only for `github` |
+| max repositories | `--max-repositories` | `max-repositories` | `100` | Commits mode: repositories requested per query, 1 to 100. More repositories than this in a period make Commit Rider split the period automatically |
+| allow unverified | `--allow-unverified` | `allow-unverified` | `false` | Proceed even if the daily counts fail verification against GitHub's totals; the result is labelled `unverified` |
 | source | `--source` | `source` | inferred | `github`, `demo` (offline, synthetic), `json`. The CLI infers `json` from `--input-json` and `github` from `--username` |
 | username | `-u/--username` | `username` | repository owner (Action) | GitHub login (letters, digits, hyphens) |
 | days | `--days` | `days` | `365` | 7 to 1100 most recent days (for JSON: the last N days of the file) |
@@ -94,7 +97,42 @@ invalid JSON are rejected with a clear message.
 | `commit-message` | `Update Commit Rider animation` | Commit message used when publishing |
 | `python-version` | `3.12` | Python used to run the generator |
 
-Action outputs: `path`, `preview-path`, `total-contributions`, `frames`, `size-bytes`, `published`.
+### Action outputs
+
+| Output | Meaning |
+|---|---|
+| `path`, `preview-path`, `frames`, `size-bytes`, `published` | The files and what happened to them (unchanged from v1.0.0) |
+| `activity-mode` | `contributions` or `commits` |
+| `username` | The GitHub login that was ridden |
+| `data-source` | `github`, `demo` or `json` |
+| `start-date`, `end-date`, `date-range` | The ridden range (UTC), as `YYYY-MM-DD` and `START to END` |
+| `total-activity` | The total the terrain was built from (contributions or commits, per the mode) |
+| `total-contributions` | The contribution-graph total. In `commits` mode this is GitHub's own calendar total, for context |
+| `total-commits` | The commit total. In `contributions` mode this is GitHub's own commit total, for context. Empty for demo/JSON |
+| `active-days`, `highest-day`, `highest-day-count` | Derived from the daily counts that were drawn |
+| `verification` | `verified`, `partial` (private activity reported only as an aggregate), `unverified`, or `not-applicable` (demo/JSON) |
+| `unattributed-commits` | Commits mode: commits GitHub counts but reports only as an aggregate (not drawn) |
+
+Contributions are never reported as commits: the three totals are separate outputs, and a value that is not known
+is an empty string rather than a guess.
+
+### How verification works
+
+* **contributions:** the sum of the daily counts for the requested range must equal the calendar's `totalContributions`
+  (a calendar padded to whole weeks is understood), no day may be missing, and the returned login must match.
+* **commits:** every repository's daily records are converted to UTC dates and **summed per date** (a node can hold many
+  commits, so nodes are never counted). The sum must equal `totalCommitContributions`, the repositories returned must
+  match `totalRepositoriesWithContributedCommits`, dates must lie in the window, no repository may repeat a day, and the
+  login must match. Private activity that GitHub reports only in the totals (evidence: a restricted record,
+  `hasAnyRestrictedContributions`, or a non-zero `restrictedContributionsCount`) is *disclosed, not drawn*: `partial`.
+  Any other difference is rejected.
+* **completeness:** more repositories than `max-repositories`, or a repository with more daily records than one page,
+  splits the period in halves and fetches again, down to one day; a day that is still incomplete, or more than 200
+  requests, fails the run. Nothing is silently omitted and no zeros are invented for unavailable data.
+
+Library use: `GitHubClient(token, strict=...)`: `None` (default) keeps v1.0.0's warning-only behaviour for calendar mode
+and is strict for commit mode; the command line and the Action are strict unless `--allow-unverified` /
+`allow-unverified` is set.
 
 ## Custom themes
 
@@ -132,7 +170,7 @@ To shrink a GIF further reduce `width`, `fps` or `duration`.
 | 0 | Success |
 | 2 | Invalid usage or configuration (bad option, unknown theme, bad date range, no source given) |
 | 3 | Bad contribution data (unreadable or invalid JSON, impossible dates, negative counts) |
-| 4 | GitHub error (missing/invalid token, permission, user not found, rate limit, network) |
+| 4 | GitHub error (missing/invalid token, permission, user not found, rate limit, network) or data that is incomplete or fails verification |
 | 5 | Rendering or output error (output not writable, not a `.gif`, validation failed) |
 | 6 | Publishing to a git branch failed |
 | 130 | Interrupted |

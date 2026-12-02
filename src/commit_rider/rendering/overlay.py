@@ -59,8 +59,11 @@ class StatsOverlay:
 
     def _build_panel(self, stats: ContributionStats) -> Image.Image:
         u = self.unit
+        noun = "commits" if stats.activity == "commits" else "contributions"
+        if stats.total == 1:
+            noun = noun[:-1]
         lines = [
-            (self.big, f"{stats.total:,} contributions", 1.0),
+            (self.big, f"{stats.total:,} {noun}", 1.0),
             (self.small, f"{_date(stats.start)} \u2013 {_date(stats.end)}", 0.72),
             (
                 self.small,
@@ -69,7 +72,9 @@ class StatsOverlay:
                 0.72,
             ),
         ]
-        if stats.restricted:
+        if stats.activity == "commits" and stats.unattributed:
+            lines.append((self.small, f"+{stats.unattributed:,} private commits (aggregate, not drawn)", 0.55))
+        elif stats.restricted:
             lines.append((self.small, f"+{stats.restricted:,} private (aggregate, not in terrain)", 0.55))
         probe = ImageDraw.Draw(Image.new("RGB", (4, 4)))
         widths = [probe.textlength(text, font=font) for font, text, _ in lines]

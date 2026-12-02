@@ -45,6 +45,7 @@ jobs:
         uses: Sumit6258/commit-rider@v1
         with:
           username: ${{ github.repository_owner }}
+          activity-mode: commits       # "contributions" (default) = your GitHub graph; "commits" = commit counts only
           output: dist/commit-rider.gif
           theme: midnight
           bike: bmx
@@ -87,6 +88,20 @@ The `schedule` trigger refreshes the animation every day. Things to know:
   activity. If that happens, open the Actions tab and re-enable the workflow (or run it by hand).
 - Times are UTC and can be delayed by GitHub during busy periods.
 
+## Choosing what makes the hills: `activity-mode`
+
+| `activity-mode` | The hills are built from | Good when |
+|---|---|---|
+| `contributions` (default) | Every eligible contribution on GitHub's contribution graph: commits, opened issues, pull requests, reviews and other types | You want the ride to match the green squares on your profile |
+| `commits` | Daily commit counts only, summed across all your repositories (issues, pull requests, reviews, discussions and repository creation are excluded) | You want your coding rhythm, not your collaboration activity |
+
+`activity-mode` is independent of `source` (`github`, `demo` or `json`). Existing workflows that never set it keep
+using `contributions`, exactly as in v1.0.0. A value other than these two (matching is case-insensitive) is an
+error; there is never a silent switch to the other mode, and never a fallback to demo data.
+
+GitHub decides which contributions qualify for its graph and which commits are attributed to you, so the two
+modes can differ substantially. Both use the same terrain generator, physics and renderer.
+
 ## Choosing a look
 
 Change the `with:` block, for example:
@@ -107,24 +122,43 @@ Every option is listed in [configuration.md](configuration.md).
 GitHub's GraphQL API requires an authenticated request, even for public data. What you need depends on
 what you want to show.
 
-| Mode | Token | Workflow `permissions` | Notes |
+| Mode | Token | Workflow `permissions` | What you get |
 |---|---|---|---|
-| **Public contributions** | The built-in `GITHUB_TOKEN` (the Action's default: you set nothing) | `contents: write` if you publish with `publish-branch`, otherwise `contents: read` | Shows your public contribution calendar |
-| **Plus private contribution count** | A **classic** personal access token with the **`read:user`** scope, stored as a secret and passed as `token:` | as above | Adds GitHub's aggregate count of contributions that are not visible per day. Drawn as a number only (`include-private: true`, shown with `show-stats`), never spread over days |
-| **No token / offline** | None | none | `source: demo` or the CLI's `--source demo` uses synthetic data |
+| **Public activity** | The built-in `GITHUB_TOKEN` (the Action's default: you set nothing) | `contents: write` if you publish with `publish-branch`, otherwise `contents: read` | Your public contributions (calendar) or public commits (daily detail) |
+| **Plus private activity** | A **classic** personal access token with the **`read:user`** scope, stored as a secret and passed as `token:` | as above | Private and internal contributions are included in what GitHub returns *to the extent GitHub supplies them* (see below). `include-private: true` also reports GitHub's aggregate "restricted" count |
+| **No token / offline** | None | none | `source: demo` or `--source demo`: synthetic data, **not your activity** |
 
-**What has been verified, and how.** From GitHub's GraphQL reference: `contributionsCollection(from, to)` takes
-a time range (defaulting to one year); the calendar's `contributionDays` carry a `date` and a
-`contributionCount`; contributions in private and internal repositories are included only with the optional
-`read:user` scope; and `restrictedContributionsCount` is the count of contributions the viewer cannot see,
-non-zero only when the user chose to share private contribution counts. The widely used snake-animation
-project reads the same calendar with the built-in token, which is the basis for the "no setup" public mode.
-Commit Rider requests ranges of at most 365 days per call and merges longer ranges. **The author's build
-environment had no network access, so none of this was exercised against the live API;** the client is
-tested against a scripted transport and a local HTTP server. Run `commit-rider --username YOUR_NAME` once with
-your own token and compare the total with your profile before relying on it (see
-[releasing.md](releasing.md)). Fine-grained personal access tokens have not been verified for private
-contribution counts; use a classic token.
+**What GitHub returns, per mode, and what Commit Rider does with it**
+
+| | `contributions` | `commits` |
+|---|---|---|
+| Public repositories | Daily counts in the contribution calendar | Daily `commitCount` per repository, summed per UTC date |
+| Private repositories (token with `read:user`) | GitHub documents that these contributions are included in the contribution data. If your profile hides private contributions, they are not in the calendar | Per-day records are used **only if GitHub returns them** (nodes may be flagged `isRestricted`). Anything GitHub counts in `totalCommitContributions` but does not return per day is an *aggregate* |
+| Private data that is only an aggregate | The calendar already contains it as counts, so nothing is missing | **Not drawn and never guessed.** Reported as `unattributed-commits`, in the summary and in the overlay ("+N private commits, not drawn"); the run is `partial` |
+| Private repository names, URLs, messages, code | Never requested | Never requested (the query has no repository fields at all) |
+
+Explaining a mismatch: if your commit-mode terrain shows fewer commits than your profile suggests, the usual causes
+are private commits GitHub only reports in aggregate, commits made with an email address that is not linked to your
+account, or commits to branches GitHub does not count.
+
+**What has been verified, and how.** From GitHub's GraphQL reference and examples: `contributionsCollection(from, to)`
+takes a time range (a year by default); the calendar's `contributionDays` carry a `date` and a `contributionCount`;
+contributions in private and internal repositories are included only with the optional `read:user` scope;
+`restrictedContributionsCount` counts contributions the viewer cannot see, non-zero only when the user chose to share
+private contribution counts; and `commitContributionsByRepository(maxRepositories:)` (default 25) returns, per
+repository, `contributions(first:)` nodes with `occurredAt` and `commitCount`, a `pageInfo { hasNextPage }` and a
+`totalCount`. The widely used snake-animation project reads the same calendar with the built-in token, which is the
+basis for the "no setup" public mode. Commit Rider asks for at most 365 days per calendar request and 90 days per
+commit request (so each repository's daily nodes fit in one page), shrinking the window automatically when needed.
+
+**What has *not* been verified by the author:** the build environment had no network access, so none of the above was
+exercised against the live API. The client is tested against a faithful in-memory model of GitHub's responses (including
+private repositories, page limits, the repository cap, timezone offsets and corrupted totals) and a local HTTP server.
+The documentation did not let me confirm that 100 is the hard maximum of `maxRepositories`, nor how `isRestricted`
+nodes are populated for private repositories; the code is defensive about both. **You can verify everything yourself
+in one click**: Actions → *Live data check* → *Run workflow* (see [releasing.md](releasing.md)). It queries your real
+account with the built-in token in both modes, compares every total, renders both GIFs and uploads them. Fine-grained
+personal access tokens have not been verified for private contribution counts; use a classic token.
 
 ### Creating the private-count token (optional)
 
@@ -170,11 +204,11 @@ path `steps.<id>.outputs.path` in a later step.
 
 ## Pinning for maximum security
 
-`@v1` follows the latest `1.x` release. To pin an exact version, use a tag (`@v1.0.0`) or, strongest, a full
+`@v1` follows the latest `1.x` release. To pin an exact version, use a tag (`@v1.1.0`) or, strongest, a full
 commit SHA:
 
 ```bash
-gh api repos/Sumit6258/commit-rider/git/ref/tags/v1.0.0 --jq .object.sha
+gh api repos/Sumit6258/commit-rider/git/ref/tags/v1.1.0 --jq .object.sha
 ```
 
 ```yaml
@@ -188,10 +222,11 @@ workflows use only GitHub's `actions/*` actions at their current major versions 
 ## Running on your own machine
 
 ```bash
-python -m pip install "git+https://github.com/Sumit6258/commit-rider.git@v1.0.0"
+python -m pip install "git+https://github.com/Sumit6258/commit-rider.git@v1.1.0"
 export GITHUB_TOKEN=...                       # a personal access token (see "Tokens and permissions")
-commit-rider --username YOUR_NAME --output dist/commit-rider.gif
-commit-rider --source demo --theme neon --output dist/demo.gif      # offline, no token
+commit-rider --username YOUR_NAME --activity-mode contributions --output dist/commit-rider.gif   # your contribution graph
+commit-rider --username YOUR_NAME --activity-mode commits --output dist/commit-rider-commits.gif # commit counts only
+commit-rider --source demo --theme neon --output dist/demo.gif      # offline, no token, SYNTHETIC data
 ```
 
 Use `-vv` for detailed (redacted) logs. Exit codes are documented in [configuration.md](configuration.md#exit-codes).

@@ -21,6 +21,7 @@ jobs:
         with:
           username: ${{ github.repository_owner }}
           token: ${{ secrets.COMMIT_RIDER_TOKEN }}
+          activity-mode: contributions   # or "commits"; private activity appears only as far as GitHub supplies it
           include-private: true
           show-stats: true
           theme: neon

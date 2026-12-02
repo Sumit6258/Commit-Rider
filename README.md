@@ -2,9 +2,9 @@
 
 **Your GitHub contributions. Your terrain. Your ride.**
 
-Commit Rider turns your GitHub contribution history into an animated, side-scrolling bicycle ride and
-keeps it up to date in your profile README. Every day's contributions shape the trail: busy days build
-hills and ramps, quiet stretches roll out into valleys. A small cyclist rides the real terrain: wheels
+Commit Rider turns **your real GitHub activity** into an animated, side-scrolling bicycle ride and keeps it
+up to date in your profile README. Every day shapes the trail: busy days build hills and ramps, quiet
+stretches roll out into valleys. You choose what counts: your whole **contribution graph**, or **commits only**. A small cyclist rides the real terrain: wheels
 turn with the distance covered, legs pedal, the body leans into climbs, and the bike jumps, lands and
 sometimes pops a wheelie.
 
@@ -14,26 +14,52 @@ sometimes pops a wheelie.
 (<code>examples/sample-contributions.json</code>), not from anyone's real activity. 1200×360, 144 frames,
 8 s, loops seamlessly, about 5.9 MB.</sub>
 
+## Contributions or commits? You choose
+
+The setting is called `activity-mode`. It is independent of `source` (where the numbers come from: `github`,
+`demo` or `json`) and decides *what GitHub activity creates the hills*:
+
+| `activity-mode` | What creates the hills | Matches |
+|---|---|---|
+| `contributions` (default) | **All eligible daily GitHub contributions**: commits, opened issues, pull requests, reviews and other types GitHub counts | The green squares of your GitHub profile |
+| `commits` | **Daily commit counts only**, summed across all your repositories. Issues, pull requests, reviews, discussions and repository creation are *not* counted | Your commit history, not the graph |
+
+GitHub decides which contributions qualify for its contribution graph (for example, commits only count when
+made to a repository's default branch and linked to your account), so the two modes can legitimately differ
+a lot, and a day with only issues or reviews is a hill in one mode and a valley in the other. Both modes use
+the *same* terrain generator, physics and renderer. Details and limits: [Data and verification](#data-and-verification).
+
 ## Quick start
 
-**1. Try it locally, no account or token needed** (needs Python 3.11+):
+All of these use **your real GitHub data**; demo mode is only for trying the tool offline.
+
+**1. See your own ride on your machine** (Python 3.11+, a GitHub token; see [Authentication](#authentication)):
 
 ```bash
 python -m pip install "git+https://github.com/Sumit6258/commit-rider.git"
-commit-rider --source demo --output dist/demo.gif
+export GITHUB_TOKEN=...            # never put a token on the command line
+
+# the whole contribution graph (default)
+commit-rider --username YOUR_NAME --activity-mode contributions --output dist/commit-rider.gif
+
+# commits only
+commit-rider --username YOUR_NAME --activity-mode commits --output dist/commit-rider-commits.gif
 ```
 
-**2. Use your real contributions** (needs a token, see [Authentication](#authentication)):
+**2. Put it on your profile**, refreshed daily by GitHub Actions, with no token to create for public data.
+Add [`examples/workflows/commit-rider.yml`](examples/workflows/commit-rider.yml) to your profile repository as
+`.github/workflows/commit-rider.yml` and pick the mode in one line:
 
-```bash
-export GITHUB_TOKEN=...            # never put the token on the command line
-commit-rider --username YOUR_NAME --output dist/commit-rider.gif
+```yaml
+- uses: actions/checkout@v6
+- uses: Sumit6258/commit-rider@v1
+  with:
+    username: ${{ github.repository_owner }}
+    activity-mode: commits        # or "contributions" (the default)
+    publish-branch: output
 ```
 
-**3. Put it on your profile**, updated every day by GitHub Actions: add
-[`examples/workflows/commit-rider.yml`](examples/workflows/commit-rider.yml) to your profile repository as
-`.github/workflows/commit-rider.yml`, run it once from the *Actions* tab, then add this to your profile
-`README.md` (replace `USERNAME` with your GitHub username):
+Run it once from the *Actions* tab, then add this to your profile `README.md` (replace `USERNAME`):
 
 ```markdown
 ## 🚴 My GitHub Commit Rider
@@ -44,12 +70,19 @@ commit-rider --username YOUR_NAME --output dist/commit-rider.gif
 The complete walk-through for people who have never used a GitHub Action is in
 [docs/installation.md](docs/installation.md).
 
+**3. Only want to look around? Offline demo, clearly synthetic.** No account, no token, no network; the data
+is generated, **not yours**:
+
+```bash
+commit-rider --source demo --output dist/demo.gif
+```
+
 ## Installation
 
 | You want to… | Do this |
 |---|---|
 | Keep an animation on your profile | Use the **GitHub Action** (recommended): [docs/installation.md](docs/installation.md) |
-| Generate GIFs on your own machine | `pip install "git+https://github.com/Sumit6258/commit-rider.git"` (or `@v1.0.0` for a fixed version) |
+| Generate GIFs on your own machine | `pip install "git+https://github.com/Sumit6258/commit-rider.git"` (or `@v1.1.0` for a fixed version) |
 | Work on Commit Rider itself | `git clone`, then `python -m pip install -e ".[dev]"` (see [CONTRIBUTING.md](CONTRIBUTING.md)) |
 
 The only runtime dependency is [Pillow](https://python-pillow.org/); the HTTP client uses the Python standard
@@ -62,12 +95,16 @@ The GitHub Action in a workflow:
 - uses: Sumit6258/commit-rider@v1
   with:
     username: ${{ github.repository_owner }}
+    activity-mode: contributions   # or "commits"
     theme: midnight
-    publish-branch: output   # commits commit-rider.gif to a branch named "output"
+    publish-branch: output         # commits commit-rider.gif to a branch named "output"
 ```
 
 ## Features
 
+- **Your real data, verified.** Daily counts come from GitHub's official GraphQL API and are checked against
+  GitHub's own totals; incomplete or inconsistent data is rejected with an explanation, never replaced by
+  synthetic data ([Data and verification](#data-and-verification)).
 - **A real terrain, not a backdrop.** Daily counts are mapped to height with a robust scale (p90
   reference, soft-capped peaks), smoothed with a monotone cubic curve, and limited to a rideable slope.
   One 5000-commit day does not flatten the rest of the year; a quiet account still gets visible hills.
@@ -90,16 +127,16 @@ The GitHub Action in a workflow:
 
 | On screen | Means |
 |---|---|
-| A hill | A busy stretch of days; taller means more contributions |
-| A valley or flat stretch | A quiet stretch (days with no contributions) |
+| A hill | A busy stretch of days; taller means more activity (contributions or commits, per `activity-mode`) |
+| A valley or flat stretch | A quiet stretch (days with no activity of the chosen kind) |
 | A ramp and a jump | A steep climb that ends abruptly: a burst of activity after a quiet spell |
 | Colour of the trail | The day's activity level (GitHub-style, five levels; quartiles of your active days) |
 | The first and last stretch of the loop | A calm "bridge" valley joining the end of the year back to its start |
 
-> **What is counted.** GitHub's contribution calendar counts *eligible contributions* (commits to a
-> default or gh-pages branch, opened issues, pull requests, reviews, discussions and so on), not only
-> commits, and it uses UTC calendar days. "Commit Rider" is a name, not a promise that each unit is a
-> commit.
+> **What is counted.** In `contributions` mode the numbers are GitHub's *eligible contributions*: commits,
+> opened issues, pull requests, reviews and other types GitHub puts on the contribution graph, by UTC calendar
+> day. They are **not** all commits. In `commits` mode only commits are counted. "Commit Rider" is a name; it
+> does not mean every unit in the default mode is a commit.
 
 ## Themes
 
@@ -118,6 +155,7 @@ Everything has a good default. The most useful options (full reference: [docs/co
 
 | Option | Default | Meaning |
 |---|---|---|
+| `activity-mode` | `contributions` | `contributions` (GitHub's contribution graph) or `commits` (commit counts only); needs `source: github` |
 | `theme` | `midnight` | midnight, forest, sunset, neon, snow, minimal, monochrome |
 | `width` × `height` | 1200 × 360 | Pixels (320-2400 × 96-900) |
 | `fps` / `duration` | 18 / 8 | Frames per second (5-30); seconds for one lap (2-30) |
@@ -130,19 +168,41 @@ Everything has a good default. The most useful options (full reference: [docs/co
 
 ## Authentication
 
-GitHub's GraphQL API needs an authenticated request even for public data.
+GitHub's GraphQL API needs an authenticated request even for public data. Tokens are read from the environment
+(`COMMIT_RIDER_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`) or the Action's `token` input, are masked, and are never
+logged or written anywhere.
 
-| Mode | Token | What you get |
+| Mode | Token | What GitHub returns |
 |---|---|---|
-| **Public contributions** (default in the Action) | The built-in `GITHUB_TOKEN`; nothing to set up | Your public contribution calendar |
-| **Plus private contribution count** | A *classic* personal access token with the `read:user` scope, stored as a repository secret | The same calendar, plus GitHub's aggregate count of contributions that are not visible per day, shown as a number only |
-| **Offline demo** | None | Synthetic data |
+| **Public activity** (default in the Action) | The built-in `GITHUB_TOKEN`; nothing to create | Your **public** contributions and commits, with daily detail |
+| **Plus private activity** | A *classic* personal access token with the `read:user` scope, stored as a secret | GitHub documents that private and internal contributions are only included with `read:user`. See the limit below |
+| **Offline demo** | None | Synthetic data (not yours) |
 
-GitHub documents that contributions in private and internal repositories are only included with the
-`read:user` scope. Commit Rider never requests repository names, commit messages or any repository
-detail; private data stays an aggregate number and is never spread over days. The exact permissions,
-how to create and store the token and what was and was not verified are in
-[docs/installation.md](docs/installation.md#tokens-and-permissions).
+**The limit for private data.** Commit Rider never requests repository names, URLs, commit messages or code.
+Per-day numbers are used only where GitHub's response supplies them. Private commits that GitHub reports only as
+an aggregate (the total and the "restricted" count, but no per-day records) are **not drawn and never guessed**;
+they are disclosed ("+N private commits, not drawn", the `unattributed-commits` output, the run summary) and the
+run is marked `partial` instead of `verified`. Details, per mode: [docs/installation.md](docs/installation.md#tokens-and-permissions).
+
+## Data and verification
+
+Every GitHub run is checked before anything is drawn, and **there is no fallback to demo data**: if GitHub
+cannot be reached, rejects the token, or returns data that does not add up, the run fails with the reason.
+
+| Mode | Source in the GraphQL API | Verified against |
+|---|---|---|
+| `contributions` | `contributionsCollection.contributionCalendar` (daily counts) | The calendar's `totalContributions` for the same range |
+| `commits` | `commitContributionsByRepository`: daily `commitCount` and `occurredAt` per repository, **summed per UTC date** across repositories | `totalCommitContributions` and `totalRepositoriesWithContributedCommits` for the same range |
+
+Commit mode asks for as many repositories as GitHub allows (`max-repositories`, up to 100) and never assumes the
+default of 25 is enough. If a period has more repositories than that, or a repository has more days than fit in one
+page, **the period is split in halves and fetched again, down to a single day**. A cursor cannot be aimed at one
+repository's list, so Commit Rider shrinks the window instead of reusing cursors. If even one day cannot be
+retrieved completely, or too many requests would be needed, the run fails rather than drawing incomplete data.
+
+If the daily counts do not match GitHub's totals (beyond private activity GitHub reports only as an aggregate), the run
+stops with an explanation. `allow-unverified: true` (CLI `--allow-unverified`) proceeds anyway, clearly labelled
+`unverified`.
 
 ## Troubleshooting
 
@@ -154,6 +214,9 @@ Run locally with `-vv` for detailed logs; tokens are redacted from all output.
 
 - The Action's runner script assumes a Linux or macOS runner with `bash` (use `ubuntu-latest`).
 - The bundled bike is a single, carefully drawn BMX-style bicycle; more styles are a welcome contribution.
+- Private commits are only drawn if GitHub supplies per-day records for them; otherwise they are an aggregate
+  that is reported, not drawn. Commits that GitHub does not attribute to you (for example a commit email that
+  is not linked to your account, or a non-default branch) are not counted by GitHub either.
 - A GIF of a full year is a few megabytes. That is fine for a README, but raise `max-size-mb` carefully or
   reduce `width`, `fps` or `duration` if you need it smaller.
 - Very short ranges (a few weeks) work, but the scenery then repeats more obviously.

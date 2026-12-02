@@ -1,7 +1,6 @@
 """Developer helper: contact sheet of rider close-ups at interesting moments of the ride."""
 import sys
 
-sys.path.insert(0, "src")
 from PIL import Image, ImageDraw
 
 from commit_rider.config.settings import Settings

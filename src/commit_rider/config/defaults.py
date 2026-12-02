@@ -28,6 +28,13 @@ MAX_RENDER_WORK = 600_000_000
 # The animation is authored for a 360-unit-high canvas; everything scales from that.
 DESIGN_HEIGHT = 360.0
 
+# What the terrain is built from when the data source is GitHub.
+ACTIVITY_MODES = ("contributions", "commits")
+DEFAULT_ACTIVITY_MODE = "contributions"
+# commitContributionsByRepository(maxRepositories:): GitHub's default is 25 and its own examples use 100.
+MIN_REPOSITORIES, MAX_REPOSITORIES = 1, 100
+DEFAULT_MAX_REPOSITORIES = 100
+
 BIKES = ("bmx",)
 SCALING_METHODS = ("log", "sqrt", "linear", "rank")
 

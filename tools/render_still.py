@@ -2,7 +2,6 @@
 import sys
 import time
 
-sys.path.insert(0, "src")
 from commit_rider.config.settings import Settings
 from commit_rider.data.demo import generate_demo_series
 from commit_rider.rendering.renderer import Renderer

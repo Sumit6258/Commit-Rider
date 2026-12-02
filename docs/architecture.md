@@ -42,6 +42,42 @@ GitHub API / JSON / demo data
 | `cli.py`, `action.py` | Front ends (command line; GitHub Action) |
 | `config/` | Defaults, limits, the validated `Settings` object |
 
+## Two kinds of activity, one engine
+
+`activity-mode` only changes *which numbers enter the pipeline*; the terrain, physics and renderer never learn where
+the numbers came from (a test renders a commit series and an identical-valued JSON series and gets the same pixels).
+
+```
+contributions: CONTRIBUTIONS_QUERY (calendar) -> parse_calendar_response -> per-window verification --\
+                                                                                                      +-> ContributionSeries -> terrain -> ...
+commits:       COMMITS_QUERY (per-repo daily nodes) -> parse_commit_response -> aggregate_commit_window --/
+               (window split until provably complete)        (UTC dates, summed per day, verified)
+```
+
+`ContributionSeries` carries provenance next to the daily counts: `activity`, GitHub's own `contributions_total` and
+`commits_total` for the period, `unattributed` (private commits only available as an aggregate), `repositories`,
+`verification` (`verified`/`partial`/`unverified`/`not-applicable`) and human-readable `notes`.
+
+**Commit mode in detail** (`github/commits.py`, `github/client.py`). GitHub exposes per-day commit numbers only as
+`commitContributionsByRepository`: one list entry per repository, each with a connection of daily nodes. A cursor
+(`after:`) applies to *every* repository's connection at once, so it cannot be used to continue one repository, and
+reusing one repository's cursor for another would be wrong. Instead:
+
+1. Request a window of at most 90 days (one node per repository per day, so each connection fits in one page of 100),
+   with `maxRepositories: 100`.
+2. *Completeness first:* if the repositories returned are fewer than `totalRepositoriesWithContributedCommits` while the
+   cap was reached, or any connection has `hasNextPage` or `totalCount` larger than its nodes, the answer is not
+   provably complete. Split the window in halves and ask again, recursively, down to a single day. A single day that is
+   still incomplete raises `IncompleteDataError`; at most 200 requests are made.
+3. *Aggregation:* each node means "`commitCount` commits on the UTC date of `occurredAt`" (offsets are converted to UTC);
+   counts are summed per date over all repositories. Days without records are real zeros.
+4. *Verification:* the sum must equal `totalCommitContributions`; repositories returned must match
+   `totalRepositoriesWithContributedCommits`; nodes must lie inside the window and no repository may repeat a day.
+   A shortfall explained by evidence of private activity becomes `unattributed` (`partial`); any other difference is an
+   `InconsistentDataError` unless the user allowed unverified data.
+
+No repository identity (name, URL, privacy flag, message) is ever requested.
+
 ## Terrain: counts to heights
 
 1. **Scale** (`scaling.py`). For the default `log` method, `f(c) = ln(1 + c)`, `reference = p90` of the
@@ -156,8 +192,10 @@ test proves that decoding returns exactly the quantised frames. Typical performa
 Action entry point, git publishing against real local repositories, full pipeline). Notable invariants: no
 wheel penetration; loop closure; wheel rotation equals distance travelled; pose never pops; head clears the
 ground in flips; terrain drawn where the geometry says; no clipping; sprite colours do not blend into the
-backdrop; the same input gives the same bytes. The GitHub client is tested against a scripted transport and a
-real local HTTP server.
+backdrop; the same input gives the same bytes. The GitHub client is tested against a scripted transport, a
+real local HTTP server and `tests/fake_github.py`, an in-memory model of GitHub's GraphQL responses (repositories with
+daily commits, non-commit contributions, private repositories, page and repository limits, timezone offsets, padded
+calendars, corrupted totals). `tools/live_check.py` runs the same verification against the real API (opt-in).
 
 ## Extending
 
