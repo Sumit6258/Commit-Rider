@@ -5,8 +5,15 @@ This module is pure logic (no HTTP) so every rule can be tested exhaustively.
 Rules, in order:
 
 1. **Completeness first.** If GitHub's answer was cut short (more repositories than were returned,
-   or a repository with more daily records than fit in one page) the window is reported as
+   or a repository whose daily records continue on another page) the window is reported as
    ``incomplete``; the caller shrinks the window and asks again. Nothing is guessed.
+
+   The only sign that a repository's daily records were cut short is ``pageInfo.hasNextPage``. A
+   connection's ``totalCount`` is **not** compared with the number of records returned: GitHub documents
+   it as "the total count of *commits* across days and repositories", whereas each node is one *daily
+   record* carrying its own ``commitCount``. One record of 150 commits therefore comes with
+   ``totalCount`` 150 and a single node, and is complete. (v1.1.0 compared the two and rejected such
+   responses.) Whether the commits received add up is decided by step 3, against GitHub's own total.
 2. **Aggregation.** Every node is "``commitCount`` commits on the day of ``occurredAt``". Its
    timestamp is converted to the **UTC calendar date**, and counts are *summed* per date across
    all repositories. (A node can hold many commits, so nodes are never counted.)
@@ -25,7 +32,9 @@ Rules, in order:
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from commit_rider.github.parser import CommitWindow
 
@@ -60,8 +69,11 @@ def aggregate_commit_window(
         )
         return result
     for entry in window.entries:
-        if entry.has_next_page or (entry.total_count is not None and entry.total_count > len(entry.nodes)):
-            result.incomplete = "a repository has more daily commit records than fit in one response page"
+        if entry.has_next_page:  # the only authoritative truncation signal; see the module docstring
+            result.incomplete = (
+                "a repository has more daily commit records than fit in one response page "
+                "(pageInfo.hasNextPage is true)"
+            )
             return result
 
     # ---- 2. aggregation -----------------------------------------------------------------
@@ -120,3 +132,53 @@ def aggregate_commit_window(
             f"GitHub returned {listed} repositories for {start} to {end} but reports only {window.repositories}"
         )
     return result
+
+
+def summarize_connections(windows: Sequence[CommitWindow]) -> dict[str, Any]:
+    """Describe what GitHub's per-repository connections looked like (counts only: no names, no identities).
+
+    This is diagnostics for logs and the live check; nothing here influences what is drawn. It records how
+    each connection's ``totalCount`` relates to what was returned, so a real run shows what the field counts:
+
+    * ``commits``: totalCount equals the sum of the records' commitCount (what GitHub documents)
+    * ``records``: totalCount equals the number of records
+    * ``indistinguishable``: both are equal everywhere (every record held exactly one commit)
+    * ``mixed``/``unknown``: anything else, or nothing to look at
+    """
+    connections = with_next_page = most_records = 0
+    seen = {"commits": 0, "records": 0, "both": 0, "neither": 0, "missing": 0}
+    for window in windows:
+        for entry in window.entries:
+            connections += 1
+            with_next_page += bool(entry.has_next_page)
+            records = len(entry.nodes)
+            commits = sum(node.count for node in entry.nodes)
+            most_records = max(most_records, records)
+            total = entry.total_count
+            if total is None:
+                seen["missing"] += 1
+            elif total == records and total == commits:
+                seen["both"] += 1
+            elif total == commits:
+                seen["commits"] += 1
+            elif total == records:
+                seen["records"] += 1
+            else:
+                seen["neither"] += 1
+    if seen["neither"] or (seen["commits"] and seen["records"]):
+        meaning = "mixed"
+    elif seen["commits"]:
+        meaning = "commits"
+    elif seen["records"]:
+        meaning = "records"
+    elif seen["both"]:
+        meaning = "indistinguishable"
+    else:
+        meaning = "unknown"
+    return {
+        "connections": connections,
+        "connections_with_next_page": with_next_page,
+        "most_records_in_a_connection": most_records,
+        "total_count_matches": seen,
+        "total_count_means": meaning,
+    }

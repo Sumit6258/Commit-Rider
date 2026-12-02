@@ -151,8 +151,12 @@ repository, `contributions(first:)` nodes with `occurredAt` and `commitCount`, a
 basis for the "no setup" public mode. Commit Rider asks for at most 365 days per calendar request and 90 days per
 commit request (so each repository's daily nodes fit in one page), shrinking the window automatically when needed.
 
-**What has *not* been verified by the author:** the build environment had no network access, so none of the above was
-exercised against the live API. The client is tested against a faithful in-memory model of GitHub's responses (including
+**What a first live run showed.** The author's build environment had no network access, so v1.1.0 was released untested
+against the live API. Its first real run (on a user's account) proved that GitHub accepts the commit query (the fields,
+including `isRestricted`, and `maxRepositories: 100`), and exposed one wrong assumption: a connection's `totalCount` counts
+*commits*, not daily records (documented, but misread). That is fixed in 1.1.1, and the live check now reports it.
+
+**What has *not* been verified by the author:** everything else in the paragraph above has still not been exercised against the live API. The client is tested against a faithful in-memory model of GitHub's responses (including
 private repositories, page limits, the repository cap, timezone offsets and corrupted totals) and a local HTTP server.
 The documentation did not let me confirm that 100 is the hard maximum of `maxRepositories`, nor how `isRestricted`
 nodes are populated for private repositories; the code is defensive about both. **You can verify everything yourself
@@ -204,11 +208,11 @@ path `steps.<id>.outputs.path` in a later step.
 
 ## Pinning for maximum security
 
-`@v1` follows the latest `1.x` release. To pin an exact version, use a tag (`@v1.1.0`) or, strongest, a full
+`@v1` follows the latest `1.x` release. To pin an exact version, use a tag (`@v1.1.1`) or, strongest, a full
 commit SHA:
 
 ```bash
-gh api repos/Sumit6258/commit-rider/git/ref/tags/v1.1.0 --jq .object.sha
+gh api repos/Sumit6258/commit-rider/git/ref/tags/v1.1.1 --jq .object.sha
 ```
 
 ```yaml
@@ -222,7 +226,7 @@ workflows use only GitHub's `actions/*` actions at their current major versions 
 ## Running on your own machine
 
 ```bash
-python -m pip install "git+https://github.com/Sumit6258/commit-rider.git@v1.1.0"
+python -m pip install "git+https://github.com/Sumit6258/commit-rider.git@v1.1.1"
 export GITHUB_TOKEN=...                       # a personal access token (see "Tokens and permissions")
 commit-rider --username YOUR_NAME --activity-mode contributions --output dist/commit-rider.gif   # your contribution graph
 commit-rider --username YOUR_NAME --activity-mode commits --output dist/commit-rider-commits.gif # commit counts only

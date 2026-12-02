@@ -38,7 +38,7 @@ from commit_rider.errors import (
     RateLimitError,
     UserNotFoundError,
 )
-from commit_rider.github.commits import WindowAggregate, aggregate_commit_window
+from commit_rider.github.commits import WindowAggregate, aggregate_commit_window, summarize_connections
 from commit_rider.github.graphql import (
     COMMIT_WINDOW_DAYS,
     COMMITS_QUERY,
@@ -123,6 +123,8 @@ class GitHubClient:
         self.strict = strict
         self.commit_window_days = commit_window_days
         self.max_requests = max_requests
+        # What the last fetch_commits() saw (counts only, no repository identity): see summarize_connections().
+        self.last_commit_diagnostics: dict[str, Any] = {}
 
     def __repr__(self) -> str:  # never reveal the token
         return f"GitHubClient(endpoint={self.endpoint!r}, token=***)"
@@ -357,6 +359,16 @@ class GitHubClient:
         verification = self._settle(problems, strict)
         if verification == "verified" and unattributed:
             verification = "partial"
+        used = self.max_requests - budget[0]
+        self.last_commit_diagnostics = {
+            "requests": used,
+            "windows": len(leaves),
+            "windows_split": used - len(leaves),
+            "repositories_listed_most": max((len(leaf.window.entries) for leaf in leaves), default=0),
+            "repositories_reported_most": max((leaf.window.repositories for leaf in leaves), default=0),
+            **summarize_connections([leaf.window for leaf in leaves]),
+        }
+        log.info("Commit data: %s", self.last_commit_diagnostics)
         days = []
         cursor = start
         while cursor <= end:

@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import unittest
+from unittest import mock
 
 from commit_rider.errors import (
     APIResponseError,
@@ -17,7 +18,8 @@ from commit_rider.github.client import GitHubClient, TransportResponse
 from commit_rider.github.commits import aggregate_commit_window, utc_date
 from commit_rider.github.graphql import COMMIT_NODES_PER_PAGE, COMMITS_QUERY
 from commit_rider.github.parser import parse_commit_response, parse_timestamp
-from tests.fake_github import TOKEN, FakeGitHub, Repo
+from tests import fake_github
+from tests.fake_github import JAN_2_2026, TOKEN, FakeGitHub, Repo, january_2_2026
 
 D0 = dt.date(2026, 1, 1)
 
@@ -142,7 +144,13 @@ class AggregationTests(unittest.TestCase):
         self.assertIsNone(aggregate(three, 3, 3, max_repositories=3).incomplete)
         # a repository with more days than one page
         self.assertIn("one response page", aggregate([([("2026-03-02T00:00:00Z", 1)], {"hasNextPage": True})], 9).incomplete)
-        self.assertIn("one response page", aggregate([([("2026-03-02T00:00:00Z", 1)], {"totalCount": 40})], 9).incomplete)
+        # CORRECTED in 1.1.1. This line used to assert that a connection totalCount (40) larger than the number of
+        # records returned (1) means "incomplete". GitHub documents totalCount as the total count of *commits across
+        # days*, so that is not truncation. What is wrong here (1 commit received, 9 reported) is a consistency
+        # problem for the verification to report, not a pagination failure.
+        not_truncated = aggregate([([("2026-03-02T00:00:00Z", 1)], {"totalCount": 40})], 9)
+        self.assertIsNone(not_truncated.incomplete)
+        self.assertTrue(any("no private-activity explanation" in problem for problem in not_truncated.problems))
 
     def test_private_activity_reported_only_as_an_aggregate_is_disclosed_not_drawn(self):
         for evidence in ({"has_restricted": True}, {"restricted": 4}):
@@ -365,6 +373,168 @@ class CommitClientTests(unittest.TestCase):
         for call in fake.calls:
             self.assertEqual(call["headers"]["Authorization"], f"Bearer {TOKEN}")
             self.assertNotIn(TOKEN, call["query"] + json.dumps(call["variables"]))
+
+
+class CommitClientItemCountTests(CommitClientTests):
+    """Every client behaviour above, again, if a connection's totalCount counted daily RECORDS instead of commits.
+
+    GitHub documents commits; running both interpretations proves the result no longer depends on which one is
+    true (v1.1.0 silently depended on the wrong one).
+    """
+
+    def setUp(self):
+        patcher = mock.patch.object(fake_github, "DEFAULT_CONNECTION_TOTAL", "nodes")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+JAN2_RECORD = "2026-01-02T00:00:00Z"
+JAN1, JAN10 = dt.date(2026, 1, 1), dt.date(2026, 1, 10)
+
+
+class PaginationSemanticsTests(unittest.TestCase):
+    """Regression for v1.1.0: GitHub's `totalCount` counts COMMITS across days, nodes are daily RECORDS.
+
+    v1.1.0 declared a response truncated whenever totalCount > len(nodes), so a repository with one record of
+    150 commits ("totalCount": 150, one node) was rejected, the window was split down to a single day and the
+    run failed with "GitHub's commit data for the single day 2026-01-02 cannot be retrieved completely".
+    """
+
+    @staticmethod
+    def parsed(repos, total, repositories=None, **kw):
+        return parse_commit_response(payload(repos, total, repositories, **kw))
+
+    # ---------------------------------------------------------------- Test A
+    def test_a_one_record_of_150_commits_is_complete(self):
+        window = self.parsed([([(JAN2_RECORD, 150)], {"totalCount": 150, "hasNextPage": False})], 150, 1)
+        entry = window.entries[0]
+        self.assertEqual((entry.total_count, len(entry.nodes), entry.has_next_page), (150, 1, False))
+        self.assertGreater(entry.total_count, len(entry.nodes))  # the old comparison (150 > 1) fired here...
+        agg = aggregate_commit_window(window, JAN_2_2026, JAN_2_2026, 100)
+        self.assertIsNone(agg.incomplete)  # ...but the response is complete
+        self.assertEqual((agg.daily, agg.nodes_total, agg.problems, agg.unattributed), ({JAN_2_2026: 150}, 150, [], 0))
+
+    def test_a_end_to_end_the_date_receives_150_and_the_global_totals_verify(self):
+        fake = FakeGitHub([Repo({JAN_2_2026: 150})])
+        raw = json.loads(fake("u", {}, json.dumps({"query": COMMITS_QUERY, "variables": {
+            "login": "octocat", "from": "2026-01-02T00:00:00Z", "to": "2026-01-02T23:59:59Z", "maxRepositories": 100}}).encode(), 5).body)
+        connection = raw["data"]["user"]["contributionsCollection"]["commitContributionsByRepository"][0]["contributions"]
+        self.assertEqual((connection["totalCount"], len(connection["nodes"]), connection["nodes"][0]["commitCount"]), (150, 1, 150))
+        fake = FakeGitHub([Repo({JAN_2_2026: 150})])
+        series = fake.client().fetch_commits("octocat", JAN_2_2026, JAN_2_2026)
+        self.assertEqual((series.counts, series.total, series.commits_total, series.verification), ([150], 150, 150, "verified"))
+        self.assertEqual(len(fake.calls), 1)  # accepted at once: nothing to split
+
+    # ---------------------------------------------------------------- Test B
+    def test_b_three_daily_records_of_50_commits_are_complete(self):
+        records = [(f"2026-01-0{d}T00:00:00Z", 50) for d in (2, 3, 4)]
+        agg = aggregate_commit_window(self.parsed([(records, {"totalCount": 150, "hasNextPage": False})], 150, 1), JAN1, JAN10, 100)
+        self.assertIsNone(agg.incomplete)
+        self.assertEqual((agg.daily, agg.nodes_total, agg.problems), ({dt.date(2026, 1, d): 50 for d in (2, 3, 4)}, 150, []))
+        fake = FakeGitHub([Repo({dt.date(2026, 1, d): 50 for d in (2, 3, 4)})])
+        series = fake.client().fetch_commits("octocat", JAN1, JAN10)
+        self.assertEqual((series.total, series.counts[1:4], series.verification, len(fake.calls)), (150, [50, 50, 50], "verified", 1))
+
+    # ---------------------------------------------------------------- Test C
+    def test_c_has_next_page_is_recognised_and_nothing_is_taken_from_an_incomplete_page(self):
+        window = self.parsed([([(JAN2_RECORD, 1)], {"hasNextPage": True})], 1, 1)
+        agg = aggregate_commit_window(window, JAN_2_2026, JAN_2_2026, 100)
+        self.assertIn("hasNextPage", agg.incomplete)
+        self.assertEqual((agg.daily, agg.nodes_total), ({}, 0))  # the partial page is not used at all
+
+    def test_c_a_page_that_is_really_cut_short_is_fetched_by_splitting_the_window(self):
+        fake = FakeGitHub([Repo({dt.date(2026, 1, d): 1 for d in (1, 2, 3)})], max_nodes=2)  # pages of two records
+        series = fake.client().fetch_commits("octocat", JAN1, dt.date(2026, 1, 3))
+        self.assertEqual((series.counts, series.verification), ([1, 1, 1], "verified"))
+        self.assertEqual(len(fake.calls), 3)  # the whole window (cut short), then its two halves
+
+    def test_c_a_single_day_that_stays_cut_short_is_an_error_never_accepted(self):
+        fake = FakeGitHub([Repo({JAN_2_2026: 5})], max_nodes=0)  # every page claims there is more
+        with self.assertRaises(IncompleteDataError) as ctx:
+            fake.client().fetch_commits("octocat", JAN_2_2026, JAN_2_2026)
+        self.assertIn("hasNextPage", str(ctx.exception))
+        self.assertIn("rather than drawn incompletely", str(ctx.exception))
+
+    # ---------------------------------------------------------------- Test D
+    def test_d_a_total_mismatch_is_a_consistency_error_not_a_pagination_error(self):
+        for delta, direction in ((3, "fewer"), (-2, "more")):
+            with self.subTest(records_add_up_to=direction):
+                fake = FakeGitHub([Repo({JAN_2_2026: 7})], commit_total_delta=delta)
+                with self.assertRaises(InconsistentDataError) as ctx:
+                    fake.client().fetch_commits("octocat", JAN1, JAN10)
+                text = str(ctx.exception)
+                self.assertIn("failed verification", text)
+                self.assertIn(str(7 + delta), text)  # GitHub's own total is named...
+                self.assertIn("7", text)  # ...next to what the daily records add up to
+                self.assertNotIsInstance(ctx.exception, IncompleteDataError)
+                for misleading in ("response page", "cannot be retrieved completely", "hasNextPage"):
+                    self.assertNotIn(misleading, text)
+                self.assertEqual(len(fake.calls), 1)  # a mismatch is not something splitting could fix
+        agg = aggregate_commit_window(self.parsed([([(JAN2_RECORD, 7)], {"totalCount": 7})], 10, 1), JAN1, JAN10, 100)
+        self.assertIsNone(agg.incomplete)
+        self.assertEqual(len(agg.problems), 1)
+
+    # ---------------------------------------------------------------- Test E
+    def test_e_the_repository_limit_check_still_works_next_to_large_commit_counts(self):
+        busy = [([(JAN2_RECORD, 150)], {"totalCount": 150})] * 3
+        capped = aggregate_commit_window(self.parsed(busy, 450, 5), JAN_2_2026, JAN_2_2026, 3)  # cap reached, 5 reported
+        self.assertIn("at most 3", capped.incomplete)
+        self.assertNotIn("response page", capped.incomplete)
+        self.assertIsNone(aggregate_commit_window(self.parsed(busy, 450, 3), JAN_2_2026, JAN_2_2026, 3).incomplete)
+        fake = FakeGitHub([Repo({JAN_2_2026: 150}) for _ in range(5)])  # five busy repositories, limit three
+        with self.assertRaises(IncompleteDataError) as ctx:
+            fake.client().fetch_commits("octocat", JAN_2_2026, JAN_2_2026, max_repositories=3)
+        self.assertIn("at most 3", str(ctx.exception))
+
+    # ------------------------------------------------------------ design guard
+    def test_the_connection_total_count_is_never_a_completeness_signal(self):
+        for total in (None, 0, 1, 150, 9999):
+            with self.subTest(total_count=total):
+                agg = aggregate_commit_window(self.parsed([([(JAN2_RECORD, 150)], {"totalCount": total})], 150, 1), JAN_2_2026, JAN_2_2026, 100)
+                self.assertIsNone(agg.incomplete)
+                self.assertEqual(agg.daily, {JAN_2_2026: 150})
+
+    def test_the_january_2_2026_model_rides_in_one_request_in_a_ninety_day_window(self):
+        fake = january_2_2026()
+        series = fake.client().fetch_commits("octocat", JAN1, dt.date(2026, 3, 31))
+        self.assertEqual(series.days[1].count, 153)  # 150 + 3 on January 2
+        self.assertEqual({d.date: d.count for d in series.days}, fake.truth_commits(JAN1, dt.date(2026, 3, 31)))
+        self.assertEqual((series.verification, len(fake.calls)), ("verified", 1))
+
+
+class DiagnosticsTests(unittest.TestCase):
+    """The client records what GitHub's connections looked like (counts only) so a live run is explainable."""
+
+    def test_the_meaning_of_total_count_is_reported_for_both_interpretations(self):
+        for mode, expected in (("commits", "commits"), ("nodes", "records")):
+            with self.subTest(connection_total=mode):
+                client = january_2_2026(connection_total=mode).client()
+                client.fetch_commits("octocat", JAN1, dt.date(2026, 3, 31))
+                d = client.last_commit_diagnostics
+                self.assertEqual((d["total_count_means"], d["connections_with_next_page"], d["windows"], d["windows_split"]), (expected, 0, 1, 0))
+                self.assertEqual((d["connections"], d["requests"]), (2, 1))
+
+    def test_indistinguishable_when_every_record_is_a_single_commit_and_nothing_leaks(self):
+        client = FakeGitHub([Repo({dt.date(2026, 1, d): 1 for d in range(1, 6)}, private=False)]).client()
+        client.fetch_commits("octocat", JAN1, JAN10)
+        self.assertEqual(client.last_commit_diagnostics["total_count_means"], "indistinguishable")
+        text = json.dumps(client.last_commit_diagnostics)
+        for identity in ("nameWithOwner", "octocat", "github.com", "url"):
+            self.assertNotIn(identity, text)
+
+    def test_splits_are_counted(self):
+        client = FakeGitHub([Repo({dt.date(2026, 1, d): 1 for d in (1, 2, 3)})], max_nodes=2).client()
+        client.fetch_commits("octocat", JAN1, dt.date(2026, 1, 3))
+        self.assertEqual((client.last_commit_diagnostics["windows"], client.last_commit_diagnostics["windows_split"]), (2, 1))
+
+    def test_unusual_relationships_are_reported_as_mixed_not_hidden(self):
+        from commit_rider.github.commits import summarize_connections
+
+        odd = parse_commit_response(payload([([(JAN2_RECORD, 5)], {"totalCount": 99})], 5, 1))
+        self.assertEqual(summarize_connections([odd])["total_count_means"], "mixed")
+        self.assertEqual(summarize_connections([])["total_count_means"], "unknown")
+        absent = summarize_connections([parse_commit_response(payload([([(JAN2_RECORD, 5)], {"totalCount": None})], 5, 1))])
+        self.assertEqual((absent["total_count_matches"]["missing"], absent["total_count_means"]), (1, "unknown"))
 
 
 if __name__ == "__main__":

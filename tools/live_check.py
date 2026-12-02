@@ -145,6 +145,7 @@ def run_live_check(
 
     contributions = client.fetch_contributions(username, start, end, include_private=True)
     commits = client.fetch_commits(username, start, end, include_private=True, max_repositories=max_repositories)
+    diagnostics = dict(getattr(client, "last_commit_diagnostics", None) or {})  # counts only; no repository identity
 
     checks: list[Check] = []
 
@@ -174,7 +175,20 @@ def run_live_check(
     add("commits are a subset of contributions", (commits.commits_total or 0) <= (contributions.reported_total or 0),
         f"{commits.commits_total} commits <= {contributions.reported_total} contributions")
     over = [d.date.isoformat() for d, c in zip(commits.days, contributions.days, strict=True) if d.count > c.count]
-    add("no day has more commits than contributions", not over, f"{len(over)} violating day(s)" + (f": {over[:3]}" if over else ""))
+    add("no day has more commits than contributions (also guards against a one-day UTC shift)", not over,
+        f"{len(over)} violating day(s)" + (f": {over[:3]}" if over else ""))
+    if diagnostics:
+        add("commits: no accepted window has a repository connection that reports hasNextPage",
+            diagnostics["connections_with_next_page"] == 0,
+            f"{diagnostics['connections']} repository connection(s) in {diagnostics['windows']} window(s) "
+            f"({diagnostics['windows_split']} split, {diagnostics['requests']} request(s)); hasNextPage set on "
+            f"{diagnostics['connections_with_next_page']}; most repositories in a window {diagnostics['repositories_listed_most']} "
+            f"of {diagnostics['repositories_reported_most']} reported")
+        seen = diagnostics["total_count_matches"]
+        add("commits: connection totalCount observed (informational; it is not used to judge completeness)", True,
+            f"totalCount counts {diagnostics['total_count_means']} (equal to the commits in {seen['commits']} connection(s), to the record "
+            f"count in {seen['records']}, to both in {seen['both']}, to neither in {seen['neither']}); most records in one connection: "
+            f"{diagnostics['most_records_in_a_connection']}")
     other = contributions.total - commits.total
     add("non-commit activity is not counted as commits", True,
         f"{other:,} contributions are not commits (issues, pull requests, reviews, ...) and appear only in contributions mode")
@@ -205,7 +219,7 @@ def run_live_check(
         "username": username,
         "range": {"start": start.isoformat(), "end": end.isoformat(), "days": days},
         "contributions": describe(contributions),
-        "commits": describe(commits),
+        "commits": {**describe(commits), "diagnostics": diagnostics},
         "checks": [c.as_dict() for c in checks],
         "files": files,
         "all_checks_passed": all(c.ok for c in checks),

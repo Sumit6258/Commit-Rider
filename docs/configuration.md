@@ -126,8 +126,9 @@ is an empty string rather than a guess.
   login must match. Private activity that GitHub reports only in the totals (evidence: a restricted record,
   `hasAnyRestrictedContributions`, or a non-zero `restrictedContributionsCount`) is *disclosed, not drawn*: `partial`.
   Any other difference is rejected.
-* **completeness:** more repositories than `max-repositories`, or a repository with more daily records than one page,
-  splits the period in halves and fetches again, down to one day; a day that is still incomplete, or more than 200
+* **completeness:** more repositories than `max-repositories`, or any repository connection reporting
+  `pageInfo.hasNextPage` (more daily records than one page), splits the period in halves and fetches again, down to one
+  day (a connection's `totalCount` counts *commits*, not records, and is never used to judge completeness); a day that is still incomplete, or more than 200
   requests, fails the run. Nothing is silently omitted and no zeros are invented for unavailable data.
 
 Library use: `GitHubClient(token, strict=...)`: `None` (default) keeps v1.0.0's warning-only behaviour for calendar mode

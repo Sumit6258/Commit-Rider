@@ -82,7 +82,7 @@ commit-rider --source demo --output dist/demo.gif
 | You want to… | Do this |
 |---|---|
 | Keep an animation on your profile | Use the **GitHub Action** (recommended): [docs/installation.md](docs/installation.md) |
-| Generate GIFs on your own machine | `pip install "git+https://github.com/Sumit6258/commit-rider.git"` (or `@v1.1.0` for a fixed version) |
+| Generate GIFs on your own machine | `pip install "git+https://github.com/Sumit6258/commit-rider.git"` (or `@v1.1.1` for a fixed version) |
 | Work on Commit Rider itself | `git clone`, then `python -m pip install -e ".[dev]"` (see [CONTRIBUTING.md](CONTRIBUTING.md)) |
 
 The only runtime dependency is [Pillow](https://python-pillow.org/); the HTTP client uses the Python standard

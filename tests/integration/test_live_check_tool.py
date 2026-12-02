@@ -15,7 +15,7 @@ from unittest import mock
 from PIL import Image
 
 from commit_rider.errors import InconsistentDataError
-from tests.fake_github import TOKEN, FakeGitHub, Repo
+from tests.fake_github import TOKEN, FakeGitHub, Repo, january_2_2026
 from tests.support import ROOT, small_settings
 
 spec = importlib.util.spec_from_file_location("live_check", ROOT / "tools" / "live_check.py")
@@ -72,6 +72,22 @@ class LiveCheckToolTests(unittest.TestCase):
         for expected in ("no synthetic data", "identical date boundaries", "not counted as commits", "different terrain", "zero activity",
                          "terrain height follows", "GIF is valid"):
             self.assertIn(expected, names)
+
+    def test_pagination_indicators_are_reported_for_the_january_2_account(self):
+        for meaning, expected in (("commits", "commits"), ("nodes", "records")):
+            with self.subTest(connection_total=meaning):
+                fake = january_2_2026(connection_total=meaning)
+                report = live_check.run_live_check("octocat", days=90, end=dt.date(2026, 3, 31), out_dir=self.out, settings=TINY, render=False,
+                                                   client_factory=lambda token: fake.client(), token=TOKEN)
+                self.assertEqual([c for c in report["checks"] if not c["ok"]], [])
+                d = report["commits"]["diagnostics"]
+                self.assertEqual((d["total_count_means"], d["connections_with_next_page"], d["windows_split"]), (expected, 0, 0))
+                names = " ".join(c["name"] for c in report["checks"])
+                for needle in ("hasNextPage", "totalCount observed", "one-day UTC shift"):
+                    self.assertIn(needle, names)
+                text = json.dumps(report)
+                for identity in ("nameWithOwner", "github.com/", "isPrivate"):
+                    self.assertNotIn(identity, text)
 
     def test_the_report_is_written_and_contains_no_secrets(self):
         self.run_tool(realistic())

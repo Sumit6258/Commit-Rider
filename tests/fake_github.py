@@ -18,6 +18,13 @@ from commit_rider.github.client import GitHubClient, TransportResponse
 
 TOKEN = "ghp_FAKEFAKEFAKEFAKEFAKEFAKEFAKEFAKE0123"
 
+# What a repository's ``contributions { totalCount }`` counts. GitHub's schema documents it as "the total
+# count of commits across days and repositories in the connection" (NOT the number of daily records), so
+# a single daily record of 150 commits comes with totalCount 150 and one node. v1.1.0 wrongly assumed
+# "nodes"; the whole suite now runs with the documented behaviour, and the commit-mode client tests run a
+# second time with "nodes" to prove the result does not depend on that interpretation.
+DEFAULT_CONNECTION_TOTAL = "commits"
+
 
 @dataclass
 class Repo:
@@ -54,7 +61,11 @@ class FakeGitHub:
         pad_weeks: bool = False,  # the calendar comes padded to whole weeks
         total_covers_padding: bool = False,  # ...and its total covers the padding too
         drop_days=(),  # calendar days GitHub "forgets" to return
+        connection_total: str | None = None,  # what contributions.totalCount counts: "commits" | "nodes"
     ) -> None:
+        self.connection_total = connection_total or DEFAULT_CONNECTION_TOTAL
+        if self.connection_total not in ("commits", "nodes"):
+            raise ValueError("connection_total must be 'commits' or 'nodes'")
         self.repos = list(repos)
         self.other = dict(other or {})
         self.login = login
@@ -157,8 +168,9 @@ class FakeGitHub:
             if self.duplicate_nodes and nodes:
                 nodes.append(dict(nodes[0]))
             page = nodes[: self.max_nodes]
+            total = sum(n["commitCount"] for n in nodes) if self.connection_total == "commits" else len(nodes)
             entries.append(
-                {"contributions": {"totalCount": len(nodes), "nodes": page,
+                {"contributions": {"totalCount": total, "nodes": page,
                                    "pageInfo": {"hasNextPage": len(nodes) > len(page), "endCursor": f"cursor-{index}-{len(page)}"}}}
             )
         repositories = len(visible) + (len(hidden) if self.hidden_repos_in_total else 0)
@@ -189,3 +201,19 @@ class FakeGitHub:
 
     def calls_of(self, kind: str) -> list[dict]:
         return [c for c in self.calls if c["kind"] == kind]
+
+
+JAN_2_2026 = dt.date(2026, 1, 2)
+
+
+def january_2_2026(**kwargs) -> FakeGitHub:
+    """A MODEL (not a recording) of the account state that made v1.1.0 fail on the real API.
+
+    On 2026-01-02 one repository has a single daily record of 150 commits and another has 3, so GitHub
+    reports ``totalCount`` = commits next to ``len(nodes)`` = 1 for the first repository. Around it:
+    ordinary days, a day with only issues/reviews (so the two modes differ) and a long quiet stretch.
+    """
+    big = Repo({dt.date(2026, 1, 1): 1, JAN_2_2026: 150, dt.date(2026, 1, 5): 12, dt.date(2026, 2, 10): 7, dt.date(2026, 3, 3): 2})
+    small = Repo({JAN_2_2026: 3, dt.date(2026, 1, 20): 4, dt.date(2026, 2, 11): 1})
+    other = {JAN_2_2026: 4, dt.date(2026, 1, 8): 2, dt.date(2026, 2, 14): 5}
+    return FakeGitHub([big, small], other, **kwargs)

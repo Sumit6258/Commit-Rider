@@ -15,7 +15,7 @@ from commit_rider.errors import ConfigError, GitHubError
 from commit_rider.rendering.renderer import Renderer
 from commit_rider.sources import DataRequest, load_series
 from commit_rider.terrain.generator import generate_terrain, params_from_settings
-from tests.fake_github import TOKEN, FakeGitHub, Repo
+from tests.fake_github import TOKEN, FakeGitHub, Repo, january_2_2026
 from tests.integration.test_action_and_publish import run_action
 from tests.integration.test_cli import run_cli
 from tests.support import ROOT, small_settings
@@ -327,6 +327,75 @@ class ActionModeTests(unittest.TestCase):
         self.assertEqual(out.count(TOKEN), 1)  # masked once, never repeated
         code, out, o = self.run_mode("commits", FakeGitHub([Repo({day(1): 2})], commit_total_delta=3), INPUT_ALLOW_UNVERIFIED="true")
         self.assertEqual((code, o.get("verification")), (0, "unverified"))
+
+
+class January2RegressionTests(unittest.TestCase):
+    """v1.1.0 failed on a real account: "GitHub's commit data for the single day 2026-01-02 cannot be retrieved completely".
+
+    GitHub's connection totalCount counts commits, so a day with one record of 150 commits looked "truncated".
+    The model account has 150 + 3 commits on January 2 plus a day of only issues/reviews, so the modes differ.
+    """
+
+    START, END = dt.date(2026, 1, 1), dt.date(2026, 3, 31)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def load(self, fake, mode):
+        with patched(fake):
+            return load_series(DataRequest(username="octocat", token=TOKEN, activity_mode=mode, start=self.START, end=self.END))
+
+    def test_commit_mode_rides_the_whole_quarter_in_one_request(self):
+        fake = january_2_2026()
+        series = self.load(fake, "commits")
+        truth = fake.truth_commits(self.START, self.END)
+        self.assertEqual({d.date: d.count for d in series.days}, truth)
+        self.assertEqual(series.counts[1], 153)  # January 2: 150 + 3
+        self.assertEqual((series.verification, series.total, series.commits_total), ("verified", sum(truth.values()), sum(truth.values())))
+        self.assertEqual((len(fake.calls_of("commits")), len(fake.calls_of("calendar"))), (1, 0))  # no splitting, no calendar substitute
+
+    def test_contribution_mode_on_the_same_account(self):
+        fake = january_2_2026()
+        series = self.load(fake, "contributions")
+        self.assertEqual(series.counts[1], 157)  # 153 commits + 4 issues/reviews
+        self.assertEqual((series.verification, series.total, series.contributions_total), ("verified", series.total, series.total))
+        self.assertEqual(series.commits_total, sum(fake.truth_commits(self.START, self.END).values()))
+        self.assertEqual({c["kind"] for c in fake.calls}, {"calendar"})
+
+    def test_the_cli_succeeds_in_both_modes(self):
+        fake = january_2_2026()
+        for mode in ("commits", "contributions"):
+            with self.subTest(mode=mode), patched(fake):
+                out = self.dir / f"{mode}.gif"
+                code, text, err = run_cli("--username", "octocat", "--activity-mode", mode, *SPAN, *TINY, "--output", str(out),
+                                          env={"GITHUB_TOKEN": TOKEN})
+                self.assertEqual(code, 0, err)
+                self.assertTrue(out.exists())
+                self.assertIn("verified: verified", text)
+
+    def test_the_action_succeeds_in_both_modes(self):
+        fake = january_2_2026()
+        truth = fake.truth_commits(self.START, self.END)
+        for mode in ("commits", "contributions"):
+            with self.subTest(mode=mode), patched(fake), mock.patch("commit_rider.action.dt", wraps=dt) as clock:
+                clock.datetime = mock.Mock(wraps=dt.datetime)
+                clock.datetime.now.return_value = dt.datetime(2026, 3, 31, 12, tzinfo=dt.timezone.utc)
+                out_file = self.dir / f"{mode}.out"
+                code, text = run_action({"INPUT_USERNAME": "octocat", "INPUT_TOKEN": TOKEN, "INPUT_ACTIVITY_MODE": mode, "INPUT_DAYS": "90",
+                                         "INPUT_WIDTH": "320", "INPUT_HEIGHT": "96", "INPUT_FPS": "6", "INPUT_DURATION": "2",
+                                         "INPUT_OUTPUT": str(self.dir / f"{mode}-ride.gif"), "GITHUB_OUTPUT": str(out_file)})
+                self.assertEqual(code, 0, text)
+                o = dict(line.split("=", 1) for line in out_file.read_text().splitlines())
+                self.assertEqual((o["activity-mode"], o["verification"], o["highest-day"]), (mode, "verified", "2026-01-02"))
+                self.assertEqual(o["total-commits"], str(sum(truth.values())))
+                self.assertEqual(o["highest-day-count"], "153" if mode == "commits" else "157")
+
+    def test_demo_and_json_sources_are_unaffected(self):
+        demo = load_series(DataRequest(source="demo"))
+        sample = load_series(DataRequest(source="json", input_json=ROOT / "examples" / "sample-contributions.json"))
+        self.assertEqual((demo.counts, demo.verification), (sample.counts, "not-applicable"))
 
 
 class OverlayLabelTests(unittest.TestCase):

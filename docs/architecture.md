@@ -65,10 +65,14 @@ reusing one repository's cursor for another would be wrong. Instead:
 
 1. Request a window of at most 90 days (one node per repository per day, so each connection fits in one page of 100),
    with `maxRepositories: 100`.
-2. *Completeness first:* if the repositories returned are fewer than `totalRepositoriesWithContributedCommits` while the
-   cap was reached, or any connection has `hasNextPage` or `totalCount` larger than its nodes, the answer is not
-   provably complete. Split the window in halves and ask again, recursively, down to a single day. A single day that is
-   still incomplete raises `IncompleteDataError`; at most 200 requests are made.
+2. *Completeness first:* if the cap on repositories was reached while `totalRepositoriesWithContributedCommits` reports
+   more, or any repository connection reports `pageInfo.hasNextPage`, the answer is not provably complete. Split the
+   window in halves and ask again, recursively, down to a single day. A single day that is still incomplete raises
+   `IncompleteDataError`; at most 200 requests are made. A connection's `totalCount` is deliberately **not** compared
+   with the number of records: GitHub documents it as the total count of *commits* across days
+   ([`CreatedCommitContributionConnection`](https://docs.github.com/en/graphql/reference/users)), while each node is one
+   *day* with its own `commitCount`. Whether the commits received add up is decided in step 4, against GitHub's
+   `totalCommitContributions`; `totalCount` is only recorded for diagnostics (`GitHubClient.last_commit_diagnostics`).
 3. *Aggregation:* each node means "`commitCount` commits on the UTC date of `occurredAt`" (offsets are converted to UTC);
    counts are summed per date over all repositories. Days without records are real zeros.
 4. *Verification:* the sum must equal `totalCommitContributions`; repositories returned must match

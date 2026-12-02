@@ -3,6 +3,23 @@
 This page is for the maintainer. It lists what to verify against the real GitHub before the first release,
 and the exact commands to publish.
 
+## Releasing 1.1.1 (fix for false "incomplete" errors in commit mode)
+
+Work directly on `main`; never move or rewrite the existing `v1.1.0` tag.
+
+```bash
+git switch main && git pull
+git apply commit-rider-1.1.1.patch        # or copy the files from commit-rider-1.1.1.zip over the clone
+git add -A && git commit -m "Fix false incomplete-pagination error in commit mode (1.1.1)"
+git push origin main                       # watch the CI run on main
+# then: Actions -> Live data check -> Run workflow (look at the 'hasNextPage' and 'totalCount' lines)
+git tag v1.1.1 && git push origin v1.1.1   # the release workflow tests, builds, publishes and moves the moving tag v1
+git ls-remote --tags origin v1 v1.1.1      # both must show the same commit once the release workflow has finished
+```
+
+Until the release workflow has finished (or if it fails), `uses: Sumit6258/Commit-Rider@v1.1.1` works as soon as the tag
+exists; `@v1` follows only once the workflow has moved it.
+
 ## Releasing 1.1.0 (commit-only mode)
 
 1.1.0 is backward compatible (`activity-mode` defaults to `contributions`), so the moving `v1` tag should follow it.
